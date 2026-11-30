@@ -351,7 +351,7 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
         // 事件循环仍存活，在这里同步完成恢复（保留代理状态，新实例启动时自动
         // 重新接管）。
         crate::cleanup_before_exit(&app).await;
-        // 用 restart_process，而不是 app.restart()：macOS 上经
+        // 与自更新共用 restart_process，而不是 app.restart()：macOS 上经
         // LaunchServices 启动，新窗口才能回到前台。
         crate::restart_process(&app);
     });

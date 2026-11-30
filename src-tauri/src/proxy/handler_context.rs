@@ -326,6 +326,7 @@ impl RequestContext {
         .failover_chain(self.app_config.auto_failover_enabled)
         .with_conversation_fingerprint(self.conversation_fingerprint.clone())
         .route_revision(self.route_revision)
+        .copilot_auto_sessions(state.copilot_auto_sessions.clone())
     }
 
     /// 获取 Provider 列表（用于故障转移）
