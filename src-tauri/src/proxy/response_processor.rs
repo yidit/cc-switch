@@ -1168,7 +1168,7 @@ pub(crate) fn create_logged_passthrough_stream_with_terminal_hook(
     connection_guard: Option<ActiveConnectionGuard>,
     terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
-    create_logged_passthrough_stream_with_redaction(
+    create_logged_passthrough_stream_with_hooks(
         stream,
         tag,
         usage_collector,
