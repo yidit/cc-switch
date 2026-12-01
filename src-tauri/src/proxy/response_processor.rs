@@ -1180,29 +1180,11 @@ pub(crate) fn create_logged_passthrough_stream_with_terminal_hook(
     )
 }
 
-/// 同上，并在写回客户端前还原脱敏占位符。
-pub fn create_logged_passthrough_stream_with_redaction(
-    stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
-    tag: &'static str,
-    usage_collector: Option<SseUsageCollector>,
-    timeout_config: StreamingTimeoutConfig,
-    connection_guard: Option<ActiveConnectionGuard>,
-    redaction: Option<std::sync::Arc<crate::redact::PlaceholderTable>>,
-    max_pending_sse_bytes: usize,
-) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
-    create_logged_passthrough_stream_with_hooks(
-        stream,
-        tag,
-        usage_collector,
-        timeout_config,
-        connection_guard,
-        None,
-        redaction,
-        max_pending_sse_bytes,
-    )
-}
-
 /// 透传流的公共实现：成功结束钩子与脱敏还原各可选，两者互不冲突。
+///
+/// 参数对应透传流的各个可选开关与流来源，合并成结构体只会把调用点拆成两段，
+/// 反而更容易传错位（合并 v4.0.45 时就出现过调用目标写错）。
+#[allow(clippy::too_many_arguments)]
 fn create_logged_passthrough_stream_with_hooks(
     stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     tag: &'static str,
@@ -2548,7 +2530,7 @@ mod tests {
             Ok(tail),
             Ok(done),
         ]);
-        let passthrough = create_logged_passthrough_stream_with_redaction(
+        let passthrough = create_logged_passthrough_stream_with_hooks(
             upstream,
             "test",
             Some(collector),
@@ -2556,6 +2538,7 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
+            None,
             None,
             None,
             1024,
