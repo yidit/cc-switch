@@ -106,9 +106,15 @@
 ```
 
 - 请求体在**最终发送前**脱敏，避免 provider adapter 之间重复处理。
-- 响应还原复用 `src-tauri/src/proxy/sse` 的缓冲能力，处理跨 chunk 的占位符；透传与所有格式转换分支（Claude 中转、Codex 指向 Anthropic/Chat 上游等）都要还原。
+- 响应还原由 `redact::proxy::restore_stream`（流式，按行缓冲处理跨 chunk 的占位符）
+  与 `restore_response_body`（整包）完成；透传与所有格式转换分支（Claude 中转、
+  Codex 指向 Anthropic/Chat 上游等）都要还原。流式还原包在上游透传流之外，
+  不改动上游的流实现。
 - `conversation_fingerprint` 与缓存键使用**原文**计算，避免脱敏影响命中率。
 - 多次 provider 重试复用同一份掩码映射。
+- 脱敏在 handler 层执行。供应商配置里的「本地 body 覆写」在脱敏之后才合并进请求体
+  （`forwarder.rs` 的 `apply_local_proxy_body_overrides`），不经过脱敏。上游的隐私过滤器
+  曾覆盖这一处；本 fork 把它当作供应商配置本身对待，不计入本功能的保护范围。
 
 ## 失败策略
 

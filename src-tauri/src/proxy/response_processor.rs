@@ -206,17 +206,17 @@ pub async fn handle_streaming(
     // 获取流式超时配置
     let timeout_config = ctx.streaming_timeout_config();
 
-    // 创建带日志和超时的透传流；脱敏开启时在写回客户端前还原占位符。
-    let logged_stream = create_logged_passthrough_stream_with_hooks(
+    // 创建带日志和超时的透传流
+    let logged_stream = create_logged_passthrough_stream_with_terminal_hook(
         stream,
         ctx.tag,
         usage_collector,
         timeout_config,
         connection_guard,
         terminal_hook,
-        ctx.redaction.clone(),
-        MAX_PENDING_SSE_BYTES,
     );
+    // 脱敏开启时在写回客户端前还原占位符；关闭时逐块原样透传。
+    let logged_stream = crate::redact::proxy::restore_stream(logged_stream, ctx.redaction.clone());
 
     let body = axum::body::Body::from_stream(logged_stream);
     match builder.body(body) {
@@ -1168,36 +1168,28 @@ pub(crate) fn create_logged_passthrough_stream_with_terminal_hook(
     connection_guard: Option<ActiveConnectionGuard>,
     terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
-    create_logged_passthrough_stream_with_hooks(
+    create_logged_passthrough_stream_with_max_pending_bytes(
         stream,
         tag,
         usage_collector,
         timeout_config,
         connection_guard,
         terminal_hook,
-        None,
         MAX_PENDING_SSE_BYTES,
     )
 }
 
-/// 透传流的公共实现：成功结束钩子与脱敏还原各可选，两者互不冲突。
-///
-/// 参数对应透传流的各个可选开关与流来源，合并成结构体只会把调用点拆成两段，
-/// 反而更容易传错位（合并 v4.0.45 时就出现过调用目标写错）。
-#[allow(clippy::too_many_arguments)]
-fn create_logged_passthrough_stream_with_hooks(
+fn create_logged_passthrough_stream_with_max_pending_bytes(
     stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     tag: &'static str,
     usage_collector: Option<SseUsageCollector>,
     timeout_config: StreamingTimeoutConfig,
     connection_guard: Option<ActiveConnectionGuard>,
     terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
-    redaction: Option<std::sync::Arc<crate::redact::PlaceholderTable>>,
     max_pending_sse_bytes: usize,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
         let _conn_guard = connection_guard;
-        let mut pending_restore: Vec<u8> = Vec::new();
         let mut sse = SseBuffer::with_max_pending_bytes(max_pending_sse_bytes);
         let mut collector = usage_collector;
         let mut terminal_hook = terminal_hook;
@@ -1313,26 +1305,7 @@ fn create_logged_passthrough_stream_with_hooks(
                         }
                     }
 
-                    let chunk = match &redaction {
-                        Some(table) => {
-                            let restored = crate::redact::proxy::restore_stream_chunk(
-                                table,
-                                &mut pending_restore,
-                                &bytes,
-                            );
-                            if restored.is_empty() {
-                                // 整个 chunk 都是不完整的行，等下一个 chunk。
-                                None
-                            } else {
-                                Some(Bytes::from(restored))
-                            }
-                        }
-                        None => Some(bytes),
-                    };
-
-                    if let Some(bytes) = chunk {
-                        yield Ok(bytes);
-                    }
+                    yield Ok(bytes);
                 }
                 Some(Err(e)) => {
                     log::error!("[{tag}] 流错误: {e}");
@@ -1368,16 +1341,6 @@ fn create_logged_passthrough_stream_with_hooks(
                     }
                     // 流正常结束
                     break;
-                }
-            }
-        }
-
-        if let Some(table) = &redaction {
-            if let Some(rest) =
-                crate::redact::proxy::flush_stream_restore(table, &mut pending_restore)
-            {
-                if !rest.is_empty() {
-                    yield Ok(Bytes::from(rest));
                 }
             }
         }
@@ -2530,7 +2493,7 @@ mod tests {
             Ok(tail),
             Ok(done),
         ]);
-        let passthrough = create_logged_passthrough_stream_with_hooks(
+        let passthrough = create_logged_passthrough_stream_with_max_pending_bytes(
             upstream,
             "test",
             Some(collector),
@@ -2538,7 +2501,6 @@ mod tests {
                 first_byte_timeout: 0,
                 idle_timeout: 0,
             },
-            None,
             None,
             None,
             1024,

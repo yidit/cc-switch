@@ -153,37 +153,9 @@ async fn restore_transformed_response(
         ));
     }
 
-    // 还原会改变字节数，流式响应不能沿用上游的 Content-Length。
-    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
-    let mut data = body.into_data_stream();
-    let stream = async_stream::stream! {
-        let mut pending: Vec<u8> = Vec::new();
-        while let Some(chunk) = data.next().await {
-            match chunk {
-                Ok(bytes) => {
-                    let restored = crate::redact::proxy::restore_stream_chunk(
-                        &table,
-                        &mut pending,
-                        &bytes,
-                    );
-                    if !restored.is_empty() {
-                        yield Ok::<Bytes, axum::Error>(Bytes::from(restored));
-                    }
-                }
-                Err(error) => {
-                    yield Err(error);
-                    break;
-                }
-            }
-        }
-        if let Some(tail) = crate::redact::proxy::flush_stream_restore(&table, &mut pending) {
-            if !tail.is_empty() {
-                yield Ok(Bytes::from(tail));
-            }
-        }
-    };
-
+    // 还原会改变字节数，流式响应不能沿用上游声明的实体头。
     strip_entity_headers_for_rebuilt_body(&mut parts.headers);
+    let stream = crate::redact::proxy::restore_stream(body.into_data_stream(), Some(table));
     Ok(axum::response::Response::from_parts(
         parts,
         axum::body::Body::from_stream(stream),

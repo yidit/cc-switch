@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
+use futures::StreamExt;
 use serde_json::Value;
 
 use crate::redact::{
@@ -173,6 +175,53 @@ pub fn flush_stream_restore(table: &PlaceholderTable, pending: &mut Vec<u8>) -> 
     let mut out = Vec::with_capacity(bytes.len());
     restore_line(table, &bytes, &mut out);
     Some(out)
+}
+
+/// 把一条字节流按占位符映射还原后再交给客户端。
+///
+/// 与 [`restore_stream_chunk`] 共用按行缓冲：被 chunk 边界切开的占位符留到下一个
+/// chunk 一起还原，流结束时用 [`flush_stream_restore`] 收尾。`table` 为 `None`
+/// （或映射为空）时逐块原样透传，不做任何缓冲。
+///
+/// 返回的流由调用方在写出前包一层即可，不必改动上游的透传流实现。
+pub fn restore_stream<S, E>(
+    stream: S,
+    table: Option<Arc<PlaceholderTable>>,
+) -> impl futures::Stream<Item = Result<Bytes, E>> + Send
+where
+    S: futures::Stream<Item = Result<Bytes, E>> + Send + 'static,
+    E: 'static,
+{
+    async_stream::stream! {
+        let table = table.filter(|table| !table.is_empty());
+        let mut pending: Vec<u8> = Vec::new();
+        tokio::pin!(stream);
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(bytes) => match table.as_deref() {
+                    Some(table) => {
+                        let restored = restore_stream_chunk(table, &mut pending, &bytes);
+                        // 整个 chunk 都是不完整的行时，等下一个 chunk 再一起还原。
+                        if !restored.is_empty() {
+                            yield Ok(Bytes::from(restored));
+                        }
+                    }
+                    None => yield Ok(bytes),
+                },
+                Err(error) => {
+                    yield Err(error);
+                    break;
+                }
+            }
+        }
+        if let Some(table) = table.as_deref() {
+            if let Some(tail) = flush_stream_restore(table, &mut pending) {
+                if !tail.is_empty() {
+                    yield Ok(Bytes::from(tail));
+                }
+            }
+        }
+    }
 }
 
 /// 还原一整行（包含行尾换行符，如果有）。
@@ -520,5 +569,59 @@ mod tests {
         assert!(pending.is_empty(), "超过上限后不能继续缓冲");
         let text = String::from_utf8(out).expect("输出应是合法 UTF-8");
         assert!(text.starts_with("jane.smith@gmail.com"), "{text:.80}");
+    }
+
+    #[tokio::test]
+    async fn restore_stream_restores_a_placeholder_split_across_chunks() {
+        use futures::StreamExt;
+
+        let mut body = json!({"content": "mail jane.smith@gmail.com"});
+        let table = mask_request_body(&mut body, &enabled())
+            .expect("配置有效")
+            .expect("应有命中");
+        let masked = body["content"].as_str().unwrap().to_string();
+        assert_ne!(masked, "mail jane.smith@gmail.com");
+
+        let line = format!("data: {{\"delta\":\"{masked}\"}}\n\n");
+        // 从占位符正中间切开，确保还原要跨 chunk 拼接。
+        let start = line.find(&masked).expect("行里应有掩码文本");
+        let split = start + masked.len() / 2;
+        let chunks = vec![
+            Ok::<_, std::io::Error>(Bytes::copy_from_slice(&line.as_bytes()[..split])),
+            Ok(Bytes::copy_from_slice(&line.as_bytes()[split..])),
+        ];
+
+        let chunks: Vec<Result<Bytes, std::io::Error>> =
+            restore_stream(futures::stream::iter(chunks), Some(table))
+                .collect()
+                .await;
+        let out: Vec<u8> = chunks
+            .into_iter()
+            .flat_map(|chunk| chunk.expect("透传不报错").to_vec())
+            .collect();
+
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "data: {\"delta\":\"mail jane.smith@gmail.com\"}\n\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_stream_passes_bytes_through_without_a_table() {
+        use futures::StreamExt;
+
+        let chunks = vec![
+            Ok::<_, std::io::Error>(Bytes::from_static(b"data: {{EMAIL_1}}\n\n")),
+            Err(std::io::Error::other("boom")),
+        ];
+
+        let out: Vec<Result<Bytes, std::io::Error>> =
+            restore_stream(futures::stream::iter(chunks), None)
+                .collect()
+                .await;
+
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].as_ref().unwrap(), b"data: {{EMAIL_1}}\n\n");
+        assert!(out[1].is_err(), "错误应原样透传");
     }
 }
