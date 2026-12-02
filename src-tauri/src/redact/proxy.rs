@@ -190,7 +190,7 @@ pub fn restore_stream<S, E>(
 ) -> impl futures::Stream<Item = Result<Bytes, E>> + Send
 where
     S: futures::Stream<Item = Result<Bytes, E>> + Send + 'static,
-    E: 'static,
+    E: Send + 'static,
 {
     async_stream::stream! {
         let table = table.filter(|table| !table.is_empty());
@@ -621,7 +621,7 @@ mod tests {
                 .await;
 
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0].as_ref().unwrap(), b"data: {{EMAIL_1}}\n\n");
+        assert_eq!(&out[0].as_ref().unwrap()[..], &b"data: {{EMAIL_1}}\n\n"[..]);
         assert!(out[1].is_err(), "错误应原样透传");
     }
 }
