@@ -30,14 +30,17 @@ async fn wal_import_and_restore_keep_pragmas_and_invalidate_cached_reads() {
         .await
         .unwrap();
     let snapshot = source.backup_database_file().unwrap().unwrap();
-    assert!(!db.get_privacy_filter_config().unwrap().enabled);
+    assert_eq!(db.get_setting("privacy_filter_config").unwrap(), None);
     assert_eq!(
         db.get_pricing_model_source(&AppType::Claude).await.unwrap(),
         "response"
     );
     db.import_sql_string(&source.export_sql_string().unwrap())
         .unwrap();
-    assert!(db.get_privacy_filter_config().unwrap().enabled);
+    assert_eq!(
+        db.get_setting("privacy_filter_config").unwrap().as_deref(),
+        Some(r#"{"enabled":true,"filterToolResults":true}"#)
+    );
     assert_eq!(
         db.get_pricing_model_source(&AppType::Claude).await.unwrap(),
         "request"
@@ -47,10 +50,16 @@ async fn wal_import_and_restore_keep_pragmas_and_invalidate_cached_reads() {
         r#"{"enabled":false,"filterToolResults":false}"#,
     )
     .unwrap();
-    assert!(!db.get_privacy_filter_config().unwrap().enabled);
+    assert_eq!(
+        db.get_setting("privacy_filter_config").unwrap().as_deref(),
+        Some(r#"{"enabled":false,"filterToolResults":false}"#)
+    );
     db.restore_from_backup(snapshot.file_name().unwrap().to_str().unwrap())
         .unwrap();
-    assert!(db.get_privacy_filter_config().unwrap().enabled);
+    assert_eq!(
+        db.get_setting("privacy_filter_config").unwrap().as_deref(),
+        Some(r#"{"enabled":true,"filterToolResults":true}"#)
+    );
     {
         let conn = db.conn.lock().unwrap();
         let mode: String = conn

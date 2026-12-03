@@ -747,6 +747,11 @@ pub struct AppSettings {
     // ===== 本机自动迁移状态 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_migrations: Option<LocalMigrations>,
+
+    // ===== 请求脱敏（仅影响经本地代理的请求） =====
+    /// `None` 表示前端尚未提供该字段（保留现有配置），`Some` 表示用户显式保存。
+    #[serde(default)]
+    pub redact: Option<crate::redact::RedactConfig>,
 }
 
 fn default_show_in_tray() -> bool {
@@ -842,6 +847,7 @@ impl Default for AppSettings {
             backup_max_total_mb: None,
             preferred_terminal: None,
             local_migrations: None,
+            redact: None,
         }
     }
 }
@@ -1148,6 +1154,44 @@ pub(crate) fn resolve_override_path(raw: &str) -> PathBuf {
 
 pub fn get_settings() -> AppSettings {
     read_settings().clone()
+}
+
+/// 当前生效的请求脱敏配置（未设置时为默认关闭）。
+///
+/// 只克隆脱敏配置本身：`get_settings()` 会克隆整个 `AppSettings`
+/// （含全部供应商配置与同步凭据），每个代理请求都做一次纯属浪费。
+pub fn redact_config() -> crate::redact::RedactConfig {
+    read_settings().redact.clone().unwrap_or_default()
+}
+
+/// 启动时读取脱敏配置，并在盐值缺失时补一个写回设置。
+///
+/// 占位符后缀由「盐值 + 类型 + 原值」决定：没有盐值时每次请求都会重新随机，
+/// 上游的提示缓存每轮都会失效。旧版本保存的配置可能没有盐值，启动时补一次
+/// 即可长期稳定。
+pub fn redact_config_with_salt() -> crate::redact::RedactConfig {
+    let config = read_settings().redact.clone().unwrap_or_default();
+    if config.salt.is_some() || !config.enabled {
+        return config;
+    }
+
+    let generated = uuid::Uuid::new_v4().simple().to_string();
+    let salt = generated.clone();
+    if let Err(error) = mutate_settings(|settings| {
+        if let Some(redact) = settings.redact.as_mut() {
+            if redact.salt.is_none() {
+                redact.salt = Some(salt);
+            }
+        }
+    }) {
+        log::warn!("补齐脱敏盐值失败，本次仍使用随机占位符：{error}");
+        return config;
+    }
+
+    crate::redact::RedactConfig {
+        salt: Some(generated),
+        ..config
+    }
 }
 
 pub fn get_settings_for_frontend() -> AppSettings {

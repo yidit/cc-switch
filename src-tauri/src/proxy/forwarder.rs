@@ -12,6 +12,9 @@ mod request_body;
 mod response_check;
 mod send;
 
+// 脱敏在请求进入时就要算会话指纹（改写请求体之前），handlers 经这个路径取用。
+pub(crate) use opencode::conversation_fingerprint;
+
 use super::hyper_client::{ProxyResponse, MAX_RESPONSE_BODY_BYTES};
 use super::{
     body_filter::filter_private_params_with_whitelist,
@@ -37,9 +40,7 @@ use super::{
     thinking_rectifier::{
         normalize_thinking_type, rectify_anthropic_request, should_rectify_thinking_signature,
     },
-    types::{
-        CopilotOptimizerConfig, OptimizerConfig, PrivacyFilterConfig, ProxyStatus, RectifierConfig,
-    },
+    types::{CopilotOptimizerConfig, OptimizerConfig, ProxyStatus, RectifierConfig},
     ProxyError,
 };
 use crate::commands::{CodexOAuthState, CopilotAuthState, XaiOAuthState};
@@ -51,7 +52,7 @@ use crate::proxy::providers::copilot_model_map::{
 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
 use crate::{
     app_config::AppType,
-    provider::{CodexCopilotApiFormat, LocalProxyRequestOverrides, Provider},
+    provider::{CodexCopilotApiFormat, Provider},
 };
 use bytes::Bytes;
 use copilot::*;
@@ -188,6 +189,11 @@ pub struct RequestForwarder {
     optimizer_config: OptimizerConfig,
     /// Copilot 优化器配置
     copilot_optimizer_config: CopilotOptimizerConfig,
+    /// 脱敏前基于原文算好的会话指纹。
+    ///
+    /// 脱敏会改写 system / messages，占位符若每次请求都重新随机，指纹就会每轮不同；
+    /// 这里优先使用请求进入时算好的值。
+    conversation_fingerprint_hint: Option<String>,
     /// 非流式请求超时（秒）
     non_streaming_timeout: std::time::Duration,
     /// 流式请求响应头等待超时（秒）
@@ -207,8 +213,6 @@ pub struct RequestForwarder {
     /// 最近一次 `forward()` 定下的出站模型名，失败时随 [`ForwardError`] 交给日志。
     /// 每次 `forward()` 开头清空，映射失败等没走到出站的尝试留 None（日志回落到请求名）。
     last_outbound_model: std::sync::Mutex<Option<String>>,
-    /// 隐私过滤配置。在 [`Self::forward`] 里对定稿的上游请求体执行，每次尝试都会执行。
-    privacy_filter: PrivacyFilterConfig,
     #[cfg(test)]
     test_copilot_auth: Option<Arc<RwLock<CopilotAuthManager>>>,
     pub(crate) copilot_auto_sessions: Arc<super::copilot_auto_session::AutoSessionManager>,
@@ -364,6 +368,7 @@ impl RequestForwarder {
             rectifier_config,
             optimizer_config,
             copilot_optimizer_config,
+            conversation_fingerprint_hint: None,
             non_streaming_timeout: std::time::Duration::from_secs(non_streaming_timeout),
             streaming_first_byte_timeout: std::time::Duration::from_secs(
                 streaming_first_byte_timeout,
@@ -372,7 +377,6 @@ impl RequestForwarder {
             stack_request: false,
             failover_chain: false,
             last_outbound_model: std::sync::Mutex::new(None),
-            privacy_filter: PrivacyFilterConfig::default(),
             #[cfg(test)]
             test_copilot_auth: None,
             copilot_auto_sessions: Arc::new(
@@ -402,12 +406,6 @@ impl RequestForwarder {
         }
     }
 
-    /// 设置隐私过滤配置
-    pub fn privacy_filter(mut self, config: PrivacyFilterConfig) -> Self {
-        self.privacy_filter = config;
-        self
-    }
-
     fn prepare_provider_body(&self, body: &mut Value, provider: &Provider) {
         if self.optimizer_config.enabled && is_bedrock_provider(provider) {
             if self.optimizer_config.thinking_optimizer {
@@ -419,75 +417,17 @@ impl RequestForwarder {
         }
     }
 
-    /// 隐私过滤：开关打开时脱敏请求体。[`Self::forward`] 每次尝试都会调用：
+    /// Copilot 优化的第 2、3 步：清洗孤立 tool_result（降级成文本）、合并 tool_result 与文本。
     ///
-    /// 1. `client`：模型映射之后、主要的协议转换和 Copilot 分类 / 合并之前，请求体还是客户端
-    ///    格式，分得清用户文本和工具结果（Copilot 会把用户文本并进 tool_result）。更早的
-    ///    Bedrock 预处理、MiMo 历史整理、分类器重试检查只在本地读写，不外发内容。
-    /// 2. `copilot`（只有 Copilot 优化器运行时）：孤儿 tool_result 降级成文本、tool_result 合并
-    ///    之后，确定性请求 ID 之前，让降级出来的文本也先过滤再参与哈希。
-    /// 3. `override`（只有供应商配置了本地 body 覆写时）：合并前过滤覆写的临时副本，见
-    ///    [`Self::privacy_filtered_overrides`]。
-    /// 4. `upstream`（正文在 client / copilot 过滤后被改写时）：所有变换（格式转换、历史回填、压缩摘要回放、本地 body 覆写）之后、
-    ///    日志哈希和序列化之前，兜住代理自己补进请求的内容。转换会把孤儿工具结果降级成用户
-    ///    文本，这些内容在这一遍按用户文本过滤（宁可多脱敏）。
-    ///
-    /// 内容派生的标识（OpenCode 会话指纹、Copilot 确定性请求 ID）仍是对已过滤正文算 SHA-256。
-    /// 替换结果与原文相同的命中不改写、不计数。占位符跟随界面语言（没设过语言时按系统区域，
-    /// 与托盘一致）。
-    fn apply_privacy_filter(&self, app_type: &AppType, body: &mut Value, stage: &str) {
-        if !self.privacy_filter.enabled {
-            return;
-        }
-        let language = crate::tray::tray_language();
-        let placeholders = super::privacy_filter::Placeholders::for_language(&language);
-        let count = super::privacy_filter::redact_request_body(
-            body,
-            placeholders,
-            self.privacy_filter.filter_tool_results,
-        );
-        if count > 0 {
-            log::info!(
-                "[{}] Privacy filter redacted {} item(s) in {} body, session: {}",
-                app_type.as_str(),
-                count,
-                stage,
-                self.session_id
-            );
-        }
-    }
-
-    /// Copilot 优化的第 2、3 步：清洗孤立 tool_result（降级成文本）、合并 tool_result 与文本，
-    /// 然后对结果再过滤一遍隐私，降级出来的文本在参与确定性请求 ID 之前就已经脱敏。
-    fn copilot_rewrite_tool_results(&self, app_type: &AppType, body: Value) -> Value {
-        let (mut body, mut changed) =
+    /// 本 fork 的脱敏统一在 handler 层做（见 `handlers::apply_request_redaction`），
+    /// 这里不再像上游那样在 Copilot 合并后再过一遍隐私过滤。
+    fn copilot_rewrite_tool_results(&self, body: Value) -> Value {
+        let (mut body, _) =
             super::copilot_optimizer::sanitize_orphan_tool_results_with_changes(body);
         if self.copilot_optimizer_config.tool_result_merging {
-            let merged = super::copilot_optimizer::merge_tool_results_with_changes(body);
-            body = merged.0;
-            changed |= merged.1;
-        }
-        if changed {
-            self.apply_privacy_filter(app_type, &mut body, "copilot");
+            body = super::copilot_optimizer::merge_tool_results_with_changes(body).0;
         }
         body
-    }
-
-    /// 本地 body 覆写是在客户端那一遍之后才合并进请求体的内容，合并前先过滤一份临时副本。
-    /// 持久化的供应商配置不改；只用到 body，headers 不参与合并。
-    fn privacy_filtered_overrides(
-        &self,
-        app_type: &AppType,
-        overrides: &LocalProxyRequestOverrides,
-    ) -> LocalProxyRequestOverrides {
-        let mut body = overrides.body.clone();
-        if let Some(body) = body.as_mut() {
-            self.apply_privacy_filter(app_type, body, "override");
-        }
-        LocalProxyRequestOverrides {
-            headers: Default::default(),
-            body,
-        }
     }
 
     fn set_last_outbound_model(&self, model: Option<String>) {
@@ -512,6 +452,12 @@ impl RequestForwarder {
     /// 这个请求走故障转移队列（故障转移开着）。
     pub fn failover_chain(mut self, failover_chain: bool) -> Self {
         self.failover_chain = failover_chain;
+        self
+    }
+
+    /// 使用脱敏前基于原文算好的会话指纹。
+    pub fn with_conversation_fingerprint(mut self, hint: Option<String>) -> Self {
+        self.conversation_fingerprint_hint = hint;
         self
     }
 
@@ -1638,9 +1584,6 @@ impl RequestForwarder {
 
         // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
         let mut mapped_body = normalize_thinking_type(mapped_body);
-        // 隐私过滤第一遍：必须在 Copilot 分类 / 合并和内容派生的请求 ID 之前
-        self.apply_privacy_filter(app_type, &mut mapped_body, "client");
-        let mut privacy_dirty = false;
         let is_copilot_codex_responses = matches!(app_type, AppType::Codex)
             && is_copilot
             && super::providers::is_codex_responses_endpoint(endpoint);
@@ -1666,7 +1609,10 @@ impl RequestForwarder {
             && native_session_header(headers).is_none()
             && is_opencode_upstream(base_url_host.as_deref())
         {
-            conversation_fingerprint(&mapped_body)
+            self.conversation_fingerprint_hint
+                .clone()
+                // 没有预计算值时（非 handler 构造的场景）退回映射后的请求体。
+                .or_else(|| conversation_fingerprint(&mapped_body))
         } else {
             None
         };
@@ -1751,8 +1697,7 @@ impl RequestForwarder {
             // 2. 孤立 tool_result 清理 — 分类完成后再清洗
             //    防止上游 API 因不匹配的 tool_result 报错导致重试/重复计费
             // 3. Tool result 合并 — 将 [tool_result, text] 变为 [tool_result(含text)]
-            //    之后再过滤一遍隐私，降级出来的文本先脱敏再参与下面的确定性请求 ID
-            mapped_body = self.copilot_rewrite_tool_results(app_type, mapped_body);
+            mapped_body = self.copilot_rewrite_tool_results(mapped_body);
 
             // 4. Warmup 小模型降级
             if warmup {
@@ -1909,12 +1854,12 @@ impl RequestForwarder {
                 {
                     mapped_body = super::copilot_optimizer::strip_thinking_blocks(mapped_body);
                 }
-                privacy_dirty |= super::providers::normalize_anthropic_messages_for_provider(
+                super::providers::normalize_anthropic_messages_for_provider(
                     &mut mapped_body,
                     provider,
                     api_format,
                 );
-                privacy_dirty |= self.apply_media_prevention(&mut mapped_body, provider) > 0;
+                self.apply_media_prevention(&mut mapped_body, provider);
             }
         }
         let needs_transform = match resolved_claude_api_format.as_deref() {
@@ -2026,7 +1971,6 @@ impl RequestForwarder {
         let mut codex_anthropic_one_m = false;
 
         // 转换请求体（如果需要）
-        privacy_dirty |= codex_responses_to_chat || codex_responses_to_anthropic || needs_transform;
         let mut request_body = if codex_responses_to_chat {
             let mut mapped_body = mapped_body;
             let explicit_prompt_cache_key = mapped_body
@@ -2187,7 +2131,6 @@ impl RequestForwarder {
                 if super::providers::codex_compaction::scrub_ccswitch_state_for_official(
                     &mut request_body,
                 ) {
-                    privacy_dirty = true;
                     log::debug!(
                         "[Codex] Scrubbed third-party turn state before the official upstream (provider={})",
                         provider.id
@@ -2196,7 +2139,6 @@ impl RequestForwarder {
             } else if super::providers::codex_compaction::prepare_native_third_party_request(
                 &mut request_body,
             ) {
-                privacy_dirty = true;
                 log::debug!(
                     "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
                     provider.id
@@ -2247,7 +2189,6 @@ impl RequestForwarder {
                         &mut request_body,
                     );
                 if repaired > 0 {
-                    privacy_dirty = true;
                     log::debug!(
                         "[Codex] Merged repeated JSON keys in {repaired} replayed function_call argument object(s) (provider={})",
                         provider.id
@@ -2265,7 +2206,7 @@ impl RequestForwarder {
             && !codex_responses_to_anthropic
             && (!provider.is_github_copilot() || is_copilot_codex_responses)
         {
-            privacy_dirty |= apply_native_responses_request_compat(
+            apply_native_responses_request_compat(
                 provider,
                 &mut request_body,
                 self.keeps_resolved_model(),
@@ -2329,7 +2270,7 @@ impl RequestForwarder {
         }
 
         if matches!(app_type, AppType::Codex | AppType::GrokBuild) {
-            privacy_dirty |= self.apply_media_prevention(&mut request_body, provider) > 0;
+            self.apply_media_prevention(&mut request_body, provider);
         }
 
         // 过滤私有参数（以 `_` 开头的字段），防止内部信息泄露到上游
@@ -2341,21 +2282,11 @@ impl RequestForwarder {
                 .as_ref()
                 .and_then(|meta| meta.local_proxy_request_overrides.as_ref())
             {
-                let redacted_overrides;
-                let overrides = if self.privacy_filter.enabled && overrides.body.is_some() {
-                    redacted_overrides = self.privacy_filtered_overrides(app_type, overrides);
-                    &redacted_overrides
-                } else {
-                    overrides
-                };
-                privacy_dirty |= apply_local_proxy_body_overrides(&mut filtered_body, overrides);
+                apply_local_proxy_body_overrides(&mut filtered_body, overrides);
             }
         }
         // 请求体到这里定稿；之后只读不改（日志哈希、序列化）
-        let mut filtered_body = prepare_upstream_request_body(filtered_body);
-        if privacy_dirty {
-            self.apply_privacy_filter(app_type, &mut filtered_body, "upstream");
-        }
+        let filtered_body = prepare_upstream_request_body(filtered_body);
         // 出站 body 定稿后刷新真值（覆盖 Codex chat 上游模型覆写、转换层模型改写）
         if let Some(m) = filtered_body
             .get("model")

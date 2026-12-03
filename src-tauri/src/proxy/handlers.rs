@@ -53,10 +53,114 @@ use crate::provider_kind::ProviderKind;
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use bytes::Bytes;
 use futures::StreamExt;
-#[cfg(test)]
+// 非测试代码里的响应还原也要按 `BodyExt::collect` 收齐普通响应体，
+// 所以这里不能像上游那样只给测试模块导入。
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
+
+/// 对请求体应用脱敏，并把占位符映射记录到上下文。
+///
+/// `failClosed` 开启且配置不可用时返回错误，调用方应中止请求、不把原文发给上游。
+///
+/// 命中脱敏时一并刷新 `body_bytes`：forwarder 在重试 / 故障转移时会用这份字节重建
+/// 请求体（见 `forwarder::ForwardBody`），不刷新的话第二家上游收到的是脱敏前的原文。
+async fn apply_request_redaction(
+    body: &mut Value,
+    ctx: &mut RequestContext,
+    body_bytes: &mut Bytes,
+) -> Result<(), ProxyError> {
+    let config = crate::settings::redact_config();
+    if !config.enabled {
+        return Ok(());
+    }
+
+    // 指纹必须在改写请求体之前计算：占位符若退化为每次请求随机，指纹就会每轮不同。
+    // 只有开启脱敏时才计算，未开启的请求没有额外开销。
+    if ctx.conversation_fingerprint.is_none() {
+        ctx.conversation_fingerprint = crate::proxy::forwarder::conversation_fingerprint(body);
+    }
+
+    // 规则扫描和本地模型推理都是 CPU 密集操作，统一放到阻塞线程里执行，
+    // 避免占住异步运行时。请求体直接移入任务，不再整包 clone：带图片的请求
+    // 可能有几十 MB，复制会让峰值内存翻倍。
+    let mut owned = std::mem::take(body);
+    let (masked, result) = tokio::task::spawn_blocking(move || {
+        let result = crate::redact::proxy::mask_request_body(&mut owned, &config);
+        (owned, result)
+    })
+    .await
+    .map_err(|error| ProxyError::Internal(format!("脱敏任务失败：{error}")))?;
+
+    *body = masked;
+    match result {
+        Ok(Some(table)) => {
+            ctx.redaction = Some(table);
+            refresh_replay_bytes(body, body_bytes)?;
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(message) => Err(ProxyError::Internal(message)),
+    }
+}
+
+/// 把重放字节换成脱敏后正文的序列化结果。
+///
+/// 序列化顺序与 forwarder 定稿后发送时一致（同样是对 `Value` 做 `serde_json::to_vec`），
+/// 所以重建出的正文与首次发送的语义完全相同。
+fn refresh_replay_bytes(body: &Value, body_bytes: &mut Bytes) -> Result<(), ProxyError> {
+    *body_bytes = Bytes::from(
+        serde_json::to_vec(body)
+            .map_err(|error| ProxyError::Internal(format!("序列化脱敏后的请求体失败：{error}")))?,
+    );
+    Ok(())
+}
+
+/// 还原转换分支写回客户端的占位符。
+///
+/// Claude / Codex 的格式转换分支不经过 `process_response`，需要在这里统一还原：
+/// SSE 按块还原并处理跨块占位符，其余响应整体还原后重建实体头。
+async fn restore_transformed_response(
+    response: axum::response::Response,
+    ctx: &RequestContext,
+) -> Result<axum::response::Response, ProxyError> {
+    let Some(table) = ctx.redaction.clone() else {
+        return Ok(response);
+    };
+    if table.is_empty() {
+        return Ok(response);
+    }
+
+    let (mut parts, body) = response.into_parts();
+    let is_stream = parts
+        .headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/event-stream"));
+
+    if !is_stream {
+        let bytes = body
+            .collect()
+            .await
+            .map_err(|error| ProxyError::Internal(format!("读取响应体失败：{error}")))?
+            .to_bytes();
+        let restored = crate::redact::proxy::restore_response_body(&bytes, &table)
+            .unwrap_or_else(|| bytes.to_vec());
+        strip_entity_headers_for_rebuilt_body(&mut parts.headers);
+        return Ok(axum::response::Response::from_parts(
+            parts,
+            axum::body::Body::from(restored),
+        ));
+    }
+
+    // 还原会改变字节数，流式响应不能沿用上游声明的实体头。
+    strip_entity_headers_for_rebuilt_body(&mut parts.headers);
+    let stream = crate::redact::proxy::restore_stream(body.into_data_stream(), Some(table));
+    Ok(axum::response::Response::from_parts(
+        parts,
+        axum::body::Body::from_stream(stream),
+    ))
+}
 
 /// 单次代理请求体上限（200 MiB），与路由层 `DefaultBodyLimit` 保持一致。
 /// 主 handler 接收原始 `axum::extract::Request` 时 Axum 不会自动检查 `DefaultBodyLimit`，
@@ -366,7 +470,7 @@ async fn handle_messages_for_app(
     let uri = parts.uri;
     let headers = parts.headers;
     let extensions = parts.extensions;
-    let body_bytes = read_request_body_limited(body, MAX_REQUEST_BODY_BYTES).await?;
+    let mut body_bytes = read_request_body_limited(body, MAX_REQUEST_BODY_BYTES).await?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
     let stack = match resolve_stack_target(&state, &app_type, &mut body) {
@@ -384,6 +488,8 @@ async fn handle_messages_for_app(
         stack,
     )
     .await?;
+    // 请求体在最终发送前脱敏；占位符映射随 ctx 交给响应处理还原。
+    apply_request_redaction(&mut body, &mut ctx, &mut body_bytes).await?;
 
     let raw_endpoint = uri
         .path_and_query()
@@ -450,7 +556,7 @@ async fn handle_messages_for_app(
 
     // Claude 特有：格式转换处理
     if needs_transform {
-        return handle_claude_transform(
+        let response = handle_claude_transform(
             response,
             &ctx,
             &state,
@@ -459,7 +565,8 @@ async fn handle_messages_for_app(
             &api_format,
             connection_guard,
         )
-        .await;
+        .await?;
+        return restore_transformed_response(response, &ctx).await;
     }
 
     // 通用响应处理（透传模式）
@@ -1098,7 +1205,7 @@ pub async fn handle_chat_completions(
     let mut headers = parts.headers;
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
-    let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
+    let mut body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
     let stack = match resolve_stack_target(&state, &AppType::Codex, &mut body) {
@@ -1116,6 +1223,7 @@ pub async fn handle_chat_completions(
         stack,
     )
     .await?;
+    apply_request_redaction(&mut body, &mut ctx, &mut body_bytes).await?;
     let endpoint = endpoint_with_query(&uri, "/chat/completions");
 
     let is_stream = body
@@ -1240,7 +1348,7 @@ async fn handle_responses_for_app(
     let mut headers = parts.headers;
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
-    let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
+    let mut body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
     let stack = match resolve_stack_target(&state, &app_type, &mut body) {
@@ -1258,6 +1366,7 @@ async fn handle_responses_for_app(
         stack,
     )
     .await?;
+    apply_request_redaction(&mut body, &mut ctx, &mut body_bytes).await?;
     let endpoint = endpoint_with_query(&uri, responses_endpoint.path());
 
     let is_stream = body
@@ -1304,7 +1413,7 @@ async fn handle_responses_for_app(
     let response = result.response;
 
     if codex_upstream_format == Some(CodexUpstreamFormat::Anthropic) {
-        return handle_codex_anthropic_to_responses_transform(
+        let response = handle_codex_anthropic_to_responses_transform(
             response,
             &ctx,
             &state,
@@ -1312,11 +1421,12 @@ async fn handle_responses_for_app(
             connection_guard,
             codex_tool_context,
         )
-        .await;
+        .await?;
+        return restore_transformed_response(response, &ctx).await;
     }
 
     if codex_upstream_format == Some(CodexUpstreamFormat::ChatCompletions) {
-        return handle_codex_chat_to_responses_transform(
+        let response = handle_codex_chat_to_responses_transform(
             response,
             &ctx,
             &state,
@@ -1324,7 +1434,8 @@ async fn handle_responses_for_app(
             connection_guard,
             codex_tool_context,
         )
-        .await;
+        .await?;
+        return restore_transformed_response(response, &ctx).await;
     }
 
     // 原生 Responses 第三方的压缩回合：上游只会回普通消息，补上 Codex 要的那个
@@ -1334,8 +1445,10 @@ async fn handle_responses_for_app(
         && matches!(app_type, AppType::Codex)
         && !super::providers::is_codex_official_provider(&ctx.provider)
     {
-        return handle_codex_native_compaction_response(response, &ctx, &state, connection_guard)
-            .await;
+        let response =
+            handle_codex_native_compaction_response(response, &ctx, &state, connection_guard)
+                .await?;
+        return restore_transformed_response(response, &ctx).await;
     }
 
     // Native Responses passthrough to a strict gateway (xAI): restore flattened
@@ -1345,25 +1458,22 @@ async fn handle_responses_for_app(
         &ctx.provider,
         ctx.outbound_model.as_deref(),
     ) {
-        return handle_codex_xai_native_responses_rewrite(
+        let response = handle_codex_xai_native_responses_rewrite(
             response,
             &ctx,
             &state,
             connection_guard,
             namespace_restore_map,
         )
-        .await;
+        .await?;
+        return restore_transformed_response(response, &ctx).await;
     }
 
     if super::providers::provider_needs_responses_late_arguments_repair(&ctx.provider) {
-        return handle_codex_late_arguments_repair(
-            response,
-            &ctx,
-            &state,
-            is_stream,
-            connection_guard,
-        )
-        .await;
+        let response =
+            handle_codex_late_arguments_repair(response, &ctx, &state, is_stream, connection_guard)
+                .await?;
+        return restore_transformed_response(response, &ctx).await;
     }
 
     process_response(
@@ -1513,7 +1623,7 @@ async fn handle_codex_standalone_passthrough(
     let mut headers = parts.headers;
     let extensions = parts.extensions;
     let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
-    let body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
+    let mut body_bytes = decode_codex_request_body(&mut headers, body_bytes)?;
     let mut body: Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| ProxyError::InvalidRequest(format!("Failed to parse request body: {e}")))?;
 
@@ -1536,6 +1646,7 @@ async fn handle_codex_standalone_passthrough(
         stack,
     )
     .await?;
+    apply_request_redaction(&mut body, &mut ctx, &mut body_bytes).await?;
     let endpoint = endpoint_with_query(&uri, canonical_endpoint);
 
     let forwarder = ctx.create_forwarder(&state);
@@ -2668,10 +2779,10 @@ pub async fn handle_gemini(
     let method = parts.method.clone();
     let headers = parts.headers;
     let extensions = parts.extensions;
-    let body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
+    let mut body_bytes = read_request_body_limited(req_body, MAX_REQUEST_BODY_BYTES).await?;
     // GET 类只读端点（/v1beta/models、/v1beta/models/<model> 等）没有请求体，
     // 不能强制 parse 为 JSON —— 否则空 body 会被拒绝。
-    let body: Value = if body_bytes.is_empty() {
+    let mut body: Value = if body_bytes.is_empty() {
         Value::Null
     } else {
         serde_json::from_slice(&body_bytes)
@@ -2690,6 +2801,7 @@ pub async fn handle_gemini(
     )
     .await?
     .with_model_from_uri(&uri);
+    apply_request_redaction(&mut body, &mut ctx, &mut body_bytes).await?;
 
     // 提取完整的路径和查询参数
     let endpoint = uri
@@ -3490,6 +3602,28 @@ async fn log_usage(
 
 #[cfg(test)]
 mod tests {
+    /// 脱敏后交给 forwarder 的重放字节必须与脱敏正文一致。
+    ///
+    /// forwarder 在重试 / 故障转移时用这份字节重建请求；如果还是原文，
+    /// 第二家上游就会收到未脱敏的密钥。
+    #[test]
+    fn redacted_replay_bytes_match_the_masked_body() {
+        use super::refresh_replay_bytes;
+        use bytes::Bytes;
+
+        let raw = Bytes::from_static(br#"{"messages":[{"content":"sk-live-1234567890"}]}"#);
+        let masked = serde_json::json!({"messages": [{"content": "{{SECRET_abc}}"}]});
+        let mut replay = raw.clone();
+        refresh_replay_bytes(&masked, &mut replay).unwrap();
+
+        let text = std::str::from_utf8(&replay).unwrap();
+        assert!(!text.contains("sk-live"), "{text}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&replay).unwrap(),
+            masked
+        );
+    }
+
     #[test]
     fn claude_response_transform_follows_the_resolved_format() {
         use super::claude_response_needs_transform;

@@ -32,6 +32,7 @@ export type SettingsSection =
   | "appConfig"
   | "routing"
   | "network"
+  | "privacy"
   | "data"
   | "about";
 
@@ -40,6 +41,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   "appConfig",
   "routing",
   "network",
+  "privacy",
   "data",
   "about",
 ];

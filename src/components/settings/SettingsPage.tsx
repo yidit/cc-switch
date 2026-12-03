@@ -15,6 +15,7 @@ import {
   Info,
   Loader2,
   Route,
+  ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
@@ -37,12 +38,12 @@ import { BackupListSection } from "@/components/settings/BackupListSection";
 import { WebdavSyncSection } from "@/components/settings/WebdavSyncSection";
 import { AboutSection } from "@/components/settings/AboutSection";
 import { RoutingSection } from "@/components/settings/sections/RoutingSection";
-import { PrivacyFilterConfigPanel } from "@/components/settings/PrivacyFilterConfigPanel";
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 import { IpDiagnostics } from "@/components/settings/IpDiagnostics";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
 import { GeneralSection } from "@/components/settings/sections/GeneralSection";
 import { AppConfigSection } from "@/components/settings/sections/AppConfigSection";
+import { PrivacySection } from "@/components/settings/sections/PrivacySection";
 import {
   SettingsBlock,
   SettingsBody,
@@ -62,6 +63,7 @@ const SECTION_ICON: Record<
   appConfig: Folder,
   routing: Route,
   network: Globe,
+  privacy: ShieldCheck,
   data: Database,
   about: Info,
 };
@@ -410,6 +412,10 @@ export function SettingsPage({
             <IpDiagnostics />
           </>
         );
+      case "privacy":
+        return (
+          <PrivacySection settings={settings} onAutoSave={handleAutoSave} />
+        );
       case "data":
         return (
           <>
@@ -503,15 +509,6 @@ export function SettingsPage({
                   onAutoSave={handleAutoSave}
                 />
               </div>
-            </SettingsBlock>
-            <SettingsBlock
-              title={t("settings.advanced.privacyFilter.title")}
-              help={{
-                title: t("settings.advanced.privacyFilter.title"),
-                body: t("settings.advanced.privacyFilter.description"),
-              }}
-            >
-              <PrivacyFilterConfigPanel />
             </SettingsBlock>
             <SettingsBlock
               title={t("settings.advanced.logConfig.title")}

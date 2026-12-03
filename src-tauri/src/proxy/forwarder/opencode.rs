@@ -26,7 +26,7 @@ pub(super) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
 /// it must not change between the turns of a conversation. Claude Desktop hands
 /// CC Switch a fresh id on every request, which defeats that; hashing the
 /// conversation prefix keeps the id stable while still separating conversations.
-pub(super) fn conversation_fingerprint(body: &Value) -> Option<String> {
+pub(crate) fn conversation_fingerprint(body: &Value) -> Option<String> {
     let mut hasher = Sha256::new();
     let mut fed = false;
     if let Some(system) = body.get("system") {

@@ -185,6 +185,10 @@ pub async fn handle_streaming(
 
     let mut response_headers = response.headers().clone();
     strip_hop_by_hop_response_headers(&mut response_headers);
+    // 脱敏还原会改变字节数，不能沿用上游的 Content-Length。
+    if ctx.redaction.is_some() {
+        response_headers.remove(axum::http::header::CONTENT_LENGTH);
+    }
 
     let mut builder = axum::response::Response::builder().status(status);
 
@@ -211,6 +215,8 @@ pub async fn handle_streaming(
         connection_guard,
         terminal_hook,
     );
+    // 脱敏开启时在写回客户端前还原占位符；关闭时逐块原样透传。
+    let logged_stream = crate::redact::proxy::restore_stream(logged_stream, ctx.redaction.clone());
 
     let body = axum::body::Body::from_stream(logged_stream);
     match builder.body(body) {
@@ -250,6 +256,18 @@ pub async fn handle_non_streaming(
         }
     }
     strip_hop_by_hop_response_headers(&mut response_headers);
+
+    // 脱敏开启时先把占位符还原成原值；长度可能变化，需要重建实体头。
+    let body_bytes = match &ctx.redaction {
+        Some(table) => match crate::redact::proxy::restore_response_body(&body_bytes, table) {
+            Some(restored) => {
+                strip_entity_headers_for_rebuilt_body(&mut response_headers);
+                Bytes::from(restored)
+            }
+            None => body_bytes,
+        },
+        None => body_bytes,
+    };
 
     log::debug!(
         "[{}] 上游响应体已接收: bytes={} (content omitted)",

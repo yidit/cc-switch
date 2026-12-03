@@ -208,7 +208,8 @@ fn test_forwarder(
         stack_request: false,
         failover_chain: false,
         last_outbound_model: std::sync::Mutex::new(None),
-        privacy_filter: PrivacyFilterConfig::default(),
+        conversation_fingerprint_hint: None,
+        #[cfg(test)]
         test_copilot_auth: None,
         copilot_auto_sessions: Arc::new(
             super::super::copilot_auto_session::AutoSessionManager::default(),
@@ -539,36 +540,6 @@ fn codex_failover_model_mapping_skips_standalone_endpoints() {
         );
     }
     assert!(!forwarder.maps_codex_failover_model(&AppType::GrokBuild, "/responses"));
-}
-
-/// Copilot 清洗会把孤儿 tool_result 降级成用户文本。按 forward() 用的同一组函数、同一顺序：
-/// 客户端那一遍（子开关关闭，工具结果保留）→ 清洗 / 合并并再过滤 → 确定性请求 ID
-/// （对已过滤正文算 SHA-256）。只差在被遮盖口令上的两个请求，ID 相同，正文里也没有口令。
-#[test]
-fn copilot_orphan_tool_results_are_redacted_before_the_request_id() {
-    let fwd = test_forwarder(Duration::ZERO, Duration::ZERO).privacy_filter(PrivacyFilterConfig {
-        enabled: true,
-        filter_tool_results: false,
-    });
-    let id = |password: &str| {
-        let mut body = json!({
-            "metadata": { "session_id": "known-session" },
-            "messages": [
-                { "role": "assistant", "content": [{ "type": "text", "text": "previous turn" }] },
-                { "role": "user", "content": [
-                    { "type": "tool_result", "tool_use_id": "missing",
-                      "content": format!("password = {password}") }
-                ]}
-            ]
-        });
-        fwd.apply_privacy_filter(&AppType::Claude, &mut body, "client");
-        // 子开关关闭：客户端那一遍不碰工具结果
-        assert!(body.to_string().contains(password), "{body}");
-        let body = fwd.copilot_rewrite_tool_results(&AppType::Claude, body);
-        assert!(!body.to_string().contains(password), "{body}");
-        super::super::copilot_optimizer::deterministic_request_id(&body, "known-session")
-    };
-    assert_eq!(id("4937"), id("4938"));
 }
 
 #[tokio::test]
@@ -3195,152 +3166,6 @@ mod codex_stack {
         upstream.seen.lock().await.pop().expect("upstream request")
     }
 
-    /// 隐私过滤在转发器出口执行：转换成哪种上游格式都过滤，CC Switch 自己包装的
-    /// 压缩摘要也过滤；工具结果仍跟随子开关。工具定义的说明文字不碰（Claude Code 的
-    /// Bash 工具说明里有 `noreply@anthropic.com`，模型会照抄进提交信息）。
-    #[tokio::test]
-    async fn privacy_filter_runs_on_the_final_upstream_body() {
-        const SECRET: &str = "Hunter2xyz";
-        let upstream = upstream().await;
-        let request = json!({
-            "model": "listed",
-            "input": [
-                { "role": "user", "content": [
-                    { "type": "input_text", "text": format!("我的密码是 {SECRET}") }
-                ]},
-                { "type": "compaction", "encrypted_content":
-                    crate::proxy::providers::codex_compaction::encode_compaction_summary(
-                        &format!("earlier: password = {SECRET}")
-                    ) },
-                { "type": "function_call", "call_id": "c1", "name": "lookup", "arguments": "{}" },
-                { "type": "function_call_output", "call_id": "c1",
-                  "output": format!("password: {SECRET}") }
-            ],
-            "tools": [{
-                "type": "function",
-                "name": "lookup",
-                "description": "Co-Authored-By: Claude <noreply@anthropic.com>",
-                "parameters": { "type": "object", "properties": {} }
-            }],
-            "stream": false
-        });
-        let config = |filter_tool_results| PrivacyFilterConfig {
-            enabled: true,
-            filter_tool_results,
-        };
-        for api_format in ["openai_responses", "openai_chat", "anthropic"] {
-            // 总开关打开、子开关关闭：只剩工具结果里的原文
-            let seen = send(
-                &forwarder(false).privacy_filter(config(false)),
-                &upstream,
-                provider(&upstream, api_format),
-                "/responses",
-                request.clone(),
-            )
-            .await;
-            let sent = seen.body.to_string();
-            let decoded = decoded_compaction_summaries(&seen.body).join("\n");
-            assert_eq!(
-                format!("{sent}{decoded}").matches(SECRET).count(),
-                1,
-                "{api_format}: only the tool result keeps the secret: {sent} {decoded}"
-            );
-            assert!(
-                sent.contains(&format!("password: {SECRET}")),
-                "{api_format}: {sent}"
-            );
-            assert!(
-                sent.contains("<noreply@anthropic.com>"),
-                "{api_format}: tool descriptions are left alone: {sent}"
-            );
-
-            // 子开关打开：一处都不剩
-            let seen = send(
-                &forwarder(false).privacy_filter(config(true)),
-                &upstream,
-                provider(&upstream, api_format),
-                "/responses",
-                request.clone(),
-            )
-            .await;
-            let sent = seen.body.to_string();
-            let decoded = decoded_compaction_summaries(&seen.body).join("\n");
-            assert!(!sent.contains(SECRET), "{api_format}: {sent}");
-            assert!(!decoded.contains(SECRET), "{api_format}: {decoded}");
-            assert!(
-                sent.contains("<noreply@anthropic.com>"),
-                "{api_format}: {sent}"
-            );
-        }
-
-        // 开关关闭：三处原文都到了上游。第三方原生 Responses 收到的压缩摘要已被展开成
-        // 明文用户消息（`scrub_ccswitch_state_for_official` 之前的转换），
-        // 这正是旧版在 handler 入口过滤时漏掉的内容。
-        let seen = send(
-            &forwarder(false),
-            &upstream,
-            provider(&upstream, "openai_responses"),
-            "/responses",
-            request.clone(),
-        )
-        .await;
-        let sent = seen.body.to_string();
-        let decoded = decoded_compaction_summaries(&seen.body).join("\n");
-        assert_eq!(
-            format!("{sent}{decoded}").matches(SECRET).count(),
-            3,
-            "{sent}"
-        );
-    }
-
-    /// 供应商配置的本地 body 覆写在出口之前合并，覆写进去的内容同样要过滤
-    #[tokio::test]
-    async fn privacy_filter_covers_local_body_overrides() {
-        let upstream = upstream().await;
-        for api_format in ["openai_responses", "openai_chat", "anthropic"] {
-            let mut provider = provider(&upstream, api_format);
-            provider
-                .meta
-                .as_mut()
-                .unwrap()
-                .local_proxy_request_overrides =
-                Some(crate::provider::LocalProxyRequestOverrides {
-                    headers: Default::default(),
-                    body: Some(json!({ "instructions": "我的密码是 Hunter2xyz" })),
-                });
-            let seen = send(
-                &forwarder(false).privacy_filter(PrivacyFilterConfig {
-                    enabled: true,
-                    filter_tool_results: false,
-                }),
-                &upstream,
-                provider,
-                "/responses",
-                body("listed", json!([])),
-            )
-            .await;
-            let sent = seen.body.to_string();
-            assert!(!sent.contains("Hunter2xyz"), "{api_format}: {sent}");
-            // 占位符跟随系统语言，只断言结构
-            let instructions = seen.body["instructions"].as_str().unwrap_or_default();
-            assert!(
-                instructions.starts_with("我的密码是 ["),
-                "{api_format}: {sent}"
-            );
-        }
-    }
-
-    /// 请求体里 CC Switch 包装的压缩摘要解开后的正文
-    fn decoded_compaction_summaries(body: &Value) -> Vec<String> {
-        body["input"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item["encrypted_content"].as_str())
-            .filter_map(crate::proxy::providers::codex_compaction::decode_compaction_summary)
-            .collect()
-    }
-
     #[tokio::test]
     async fn stacked_requests_drop_chatgpt_identity_but_keep_native_responses_beta_marker() {
         let upstream = upstream().await;
@@ -3742,6 +3567,38 @@ mod codex_stack {
         )
         .await;
         assert!(seen.body.get("include").is_none(), "{}", seen.body);
+    }
+
+    /// 路由请求（没有本地 body 覆写）同样要过滤 `_` 前缀私有字段。
+    ///
+    /// `prepare_upstream_request_body` 在请求体定稿后统一执行；合并时若只剩
+    /// 「覆写生效才过滤」的分支，绝大多数请求会把私有字段带给上游。
+    #[tokio::test]
+    async fn route_requests_drop_private_fields_without_local_overrides() {
+        let upstream = upstream().await;
+        let mut request = body("listed", json!([]));
+        request["_ccswitch_internal"] = json!("drop");
+        request["input"][0]["_private_note"] = json!("drop");
+
+        let seen = send(
+            &forwarder(true),
+            &upstream,
+            provider(&upstream, "openai_responses"),
+            "/responses",
+            request,
+        )
+        .await;
+
+        assert!(
+            seen.body.get("_ccswitch_internal").is_none(),
+            "{}",
+            seen.body
+        );
+        assert!(
+            seen.body["input"][0].get("_private_note").is_none(),
+            "{}",
+            seen.body
+        );
     }
 
     /// 第三方路由写成内置 openai 后，Codex 把只发给 OpenAI 的字段也带进第三方请求：
@@ -5086,94 +4943,6 @@ mod bookkeeping {
         );
         assert_eq!(breaker(&fwd, "p1").await, Some((1, 1)));
         assert_eq!(breaker(&fwd, "p2").await, Some((1, 0)));
-    }
-
-    /// 原生 Anthropic 供应商走 hyper 发送；第一家 500 后换第二家重发，两次发送都经过过滤，
-    /// 第二家的本地 body 覆写注入的内容也过滤。工具结果跟随子开关（关闭）原样保留。
-    #[tokio::test]
-    async fn privacy_filter_runs_on_every_attempt_over_hyper() {
-        let up1 = upstream(vec![error(500, "boom")]).await;
-        let up2 = upstream(vec![ok()]).await;
-        let first_provider = provider("p1", &up1);
-        for format in [None, Some("anthropic")] {
-            assert!(should_preserve_exact_header_case(
-                "Claude",
-                &first_provider,
-                format,
-                false
-            ));
-        }
-        let mut second_provider = provider("p2", &up2);
-        second_provider.meta = Some(crate::provider::ProviderMeta {
-            local_proxy_request_overrides: Some(crate::provider::LocalProxyRequestOverrides {
-                headers: Default::default(),
-                body: Some(json!({ "system": "我的密码是 Hunter2xyz" })),
-            }),
-            ..Default::default()
-        });
-        let fwd = forwarder(2, "p1").privacy_filter(PrivacyFilterConfig {
-            enabled: true,
-            filter_tool_results: false,
-        });
-        let body = json!({
-            "model": "claude-sonnet-4-5",
-            "max_tokens": 1000,
-            "messages": [
-                { "role": "user", "content": "邮箱 alice@example.com" },
-                { "role": "assistant", "content": [
-                    { "type": "tool_use", "id": "t1", "name": "read", "input": {} }
-                ]},
-                { "role": "user", "content": [
-                    { "type": "tool_result", "tool_use_id": "t1", "content": "password: Hunter2xyz" },
-                    { "type": "text", "text": "password = Qwer1234" }
-                ]}
-            ]
-        });
-
-        let result = send(&fwd, vec![first_provider, second_provider], body).await;
-        assert_eq!(result.ok().map(|r| r.provider.id), Some("p2".into()));
-
-        assert_eq!(up1.requests.lock().await.len(), 1);
-        assert_eq!(up2.requests.lock().await.len(), 1);
-        let first = up1.requests.lock().await.pop().expect("first attempt");
-        let second = up2.requests.lock().await.pop().expect("second attempt");
-        for (attempt, sent) in [("p1", &first), ("p2", &second)] {
-            let text = sent.to_string();
-            assert!(!text.contains("alice@example.com"), "{attempt}: {text}");
-            assert!(!text.contains("Qwer1234"), "{attempt}: {text}");
-            assert!(
-                sent["messages"][0].to_string().contains("邮箱 ["),
-                "{attempt}: {text}"
-            );
-            assert_eq!(
-                sent["messages"].as_array().map(Vec::len),
-                Some(3),
-                "{attempt}"
-            );
-            assert_eq!(sent["messages"][1]["content"][0]["id"], "t1", "{attempt}");
-            assert_eq!(
-                sent["messages"][2]["content"][0]["tool_use_id"], "t1",
-                "{attempt}"
-            );
-            let user_text = &sent["messages"][2]["content"][1];
-            assert_eq!(user_text["type"], "text", "{attempt}: {text}");
-            assert!(
-                user_text["text"]
-                    .as_str()
-                    .is_some_and(|t| t.starts_with("password = [")),
-                "{attempt}: {text}"
-            );
-            assert!(
-                sent["messages"][2]["content"][0]
-                    .to_string()
-                    .contains("password: Hunter2xyz"),
-                "{attempt}: tool result should be kept: {text}"
-            );
-        }
-        assert!(first.get("system").is_none(), "{first}");
-        let system = second["system"].to_string();
-        assert!(system.contains("我的密码是 ["), "{system}");
-        assert!(!system.contains("Hunter2xyz"), "{system}");
     }
 
     #[tokio::test]
