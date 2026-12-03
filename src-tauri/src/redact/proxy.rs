@@ -264,10 +264,13 @@ fn split_line_ending(text: &str) -> (&str, &str) {
 }
 
 /// 取出 `data:` 行的前缀与 payload（不含行尾换行）。
+///
+/// 前缀包含 `data:` 以及它后面的分隔空格（如果有），还原时原样写回，
+/// 保证只替换占位符、不改动上游的其它字节。
 fn sse_data_payload(line: &str) -> Option<(&str, &str)> {
     let rest = line.strip_prefix("data:")?;
     let payload = rest.strip_prefix(' ').unwrap_or(rest);
-    Some((&line[..5], payload))
+    Some((&line[..line.len() - payload.len()], payload))
 }
 
 /// 把 `data:` 的 JSON 解析出来还原，返回重新序列化后的 payload；
