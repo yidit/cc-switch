@@ -30,6 +30,17 @@ interface UsageFooterProps {
   inline?: boolean; // 是否内联显示（在按钮左侧）
 }
 
+/**
+ * 脚本的 `extra` 是不是一个可用的重置时间（ISO 8601）。
+ *
+ * Token Plan 约定把重置时间放 `extra`；通用模板常把 `extra` 写成一句说明文字。
+ * 不是时间时不能当 `resetsAt` 用：`Date.parse` 得到 NaN，倒计时算不出来，只能丢弃。
+ */
+function parseResetTime(value: string | undefined | null): string | null {
+  if (!value) return null;
+  return Number.isNaN(Date.parse(value)) ? null : value;
+}
+
 /** UsageData → QuotaTier 转换（Token Plan 与百分比档脚本共用） */
 export function toQuotaTier(data: UsageData): QuotaTier {
   // 脚本可能只给 remaining（manual 里 remaining/used 都可选）。按档渲染时只认
@@ -46,7 +57,7 @@ export function toQuotaTier(data: UsageData): QuotaTier {
       return {
         name: data.planName || "",
         utilization,
-        resetsAt: parsed.resetsAt || null,
+        resetsAt: parseResetTime(parsed.resetsAt),
         usedValueUsd: parsed.usedValueUsd ?? null,
         maxValueUsd: parsed.maxValueUsd ?? null,
         planLabel: parsed.planLabel ?? null,
@@ -58,7 +69,7 @@ export function toQuotaTier(data: UsageData): QuotaTier {
   return {
     name: data.planName || "",
     utilization,
-    resetsAt: extra || null,
+    resetsAt: parseResetTime(extra),
   };
 }
 

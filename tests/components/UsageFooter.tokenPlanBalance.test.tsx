@@ -92,4 +92,38 @@ describe("UsageFooter token plan", () => {
       0,
     );
   });
+
+  it("only treats extra as a reset time when it parses as one", () => {
+    // Token Plan 约定把 ISO 重置时间放在 extra 里
+    expect(
+      toQuotaTier({
+        planName: "five_hour",
+        unit: "%",
+        extra: "2026-12-08T15:11:00Z",
+      }).resetsAt,
+    ).toBe("2026-12-08T15:11:00Z");
+    // JSON 形态里的 resetsAt 同样要过一遍
+    expect(
+      toQuotaTier({
+        planName: "five_hour",
+        unit: "%",
+        extra: JSON.stringify({ resetsAt: "2026-12-08T15:11:00Z" }),
+      }).resetsAt,
+    ).toBe("2026-12-08T15:11:00Z");
+    // 通用模板把 extra 写成说明文字时不能当时间用（否则倒计时会算出 NaN）
+    expect(
+      toQuotaTier({
+        planName: "five_hour",
+        unit: "%",
+        extra: "重置时间见控制台",
+      }).resetsAt,
+    ).toBeNull();
+    expect(
+      toQuotaTier({
+        planName: "five_hour",
+        unit: "%",
+        extra: JSON.stringify({ resetsAt: "稍后" }),
+      }).resetsAt,
+    ).toBeNull();
+  });
 });
