@@ -6,6 +6,7 @@ import type {
   RemoteSnapshotInfo,
 } from "@/types";
 import type { AppId } from "./types";
+import type { QoderEdition } from "@/config/qoder";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -86,8 +87,14 @@ export const settingsApi = {
     return await invoke("is_portable_mode");
   },
 
-  async getConfigDir(appId: AppId): Promise<string> {
-    return await invoke("get_config_dir", { app: appId });
+  async getConfigDir(
+    appId: AppId,
+    qoderEdition?: QoderEdition,
+  ): Promise<string> {
+    return await invoke("get_config_dir", {
+      app: appId,
+      ...(qoderEdition === undefined ? {} : { qoderEdition }),
+    });
   },
 
   async getConfigStatus(
@@ -96,8 +103,18 @@ export const settingsApi = {
     return await invoke("get_config_status", { app: appId });
   },
 
+  /** 只查应用本体在不在，不看配置文件；Linux 上查不到，恒为 false */
+  async isDesktopAppInstalled(appId: "workbuddy" | "zcode"): Promise<boolean> {
+    return await invoke("is_desktop_app_installed", { app: appId });
+  },
+
   async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
     return await invoke("get_agy_desktop_status");
+  },
+
+  /** 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 null */
+  async getAgyAdminGatewayPath(): Promise<string | null> {
+    return await invoke("get_agy_admin_gateway_path");
   },
 
   async openConfigFolder(appId: AppId): Promise<void> {
@@ -171,8 +188,10 @@ export const settingsApi = {
     });
   },
 
-  async webdavSyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("webdav_sync_upload");
+  async webdavSyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
   async webdavSyncDownload(): Promise<WebDavSyncResult> {
@@ -211,8 +230,10 @@ export const settingsApi = {
     });
   },
 
-  async s3SyncUpload(): Promise<WebDavSyncResult> {
-    return await invoke("s3_sync_upload");
+  async s3SyncUpload(
+    allowPlaintextOverwrite = false,
+  ): Promise<WebDavSyncResult> {
+    return await invoke("s3_sync_upload", { allowPlaintextOverwrite });
   },
 
   async s3SyncDownload(): Promise<WebDavSyncResult> {

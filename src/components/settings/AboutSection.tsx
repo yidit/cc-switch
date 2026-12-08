@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Github,
   Globe,
+  GraduationCap,
   Info,
   Loader2,
   Sparkles,
@@ -16,6 +17,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { settingsApi } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { WhatsNewDialog } from "@/components/WhatsNewDialog";
+import { startOnboardingTour } from "@/lib/onboardingTour";
 import { WHATS_NEW_ENTRIES, entriesUpTo } from "@/lib/whatsNew";
 import ccswitchLogo from "@/assets/icons/logo.svg";
 
@@ -196,6 +198,15 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             {t("whatsNew.recentTitle")}
           </Button>
         )}
+        <Button
+          type="button"
+          variant="neutral"
+          size="compact"
+          onClick={startOnboardingTour}
+        >
+          <GraduationCap className="h-3.5 w-3.5" />
+          {t("tutorial.open")}
+        </Button>
       </div>
 
       {/* 下载与更新都走 ccswitch.io，用户不再经过仓库页，邀 Star 单独占一行；按钮即 GitHub 入口。
