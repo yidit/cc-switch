@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import UsageFooter from "@/components/UsageFooter";
+import UsageFooter, { toQuotaTier } from "@/components/UsageFooter";
 import { usageKeys } from "@/lib/query/usage";
 import type { Provider, UsageResult } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -65,5 +65,31 @@ describe("UsageFooter token plan", () => {
 
     expect(screen.queryByText("quota.balance")).not.toBeInTheDocument();
     expect(screen.queryByText("Zhipu GLM")).not.toBeInTheDocument();
+  });
+
+  // 通用模板只给 remaining 时也要按 remaining 换算已用，不能当成 0 显示「剩余 100%」。
+  it("derives the used share from remaining when a script omits used", () => {
+    expect(
+      toQuotaTier({
+        planName: "five_hour",
+        total: 100,
+        remaining: 5,
+        unit: "%",
+      }).utilization,
+    ).toBe(95);
+    // 给了 used 就以 used 为准
+    expect(
+      toQuotaTier({
+        planName: "five_hour",
+        total: 100,
+        used: 20,
+        remaining: 80,
+        unit: "%",
+      }).utilization,
+    ).toBe(20);
+    // 两者都没有时按 0 处理，不出现 NaN
+    expect(toQuotaTier({ planName: "five_hour", unit: "%" }).utilization).toBe(
+      0,
+    );
   });
 });

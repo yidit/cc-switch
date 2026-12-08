@@ -30,10 +30,12 @@ function renderCard({
   official = false,
   templateType = "custom",
   enabled = true,
+  usageData,
 }: {
   official?: boolean;
   templateType?: TemplateType;
   enabled?: boolean;
+  usageData?: Record<string, unknown>[];
 } = {}) {
   const provider: Provider = {
     id: "cached-usage-provider",
@@ -48,13 +50,18 @@ function renderCard({
   };
   const queryClient = createTestQueryClient();
   // A disabled React Query observer still receives existing cache entries.
-  queryClient.setQueryData(usageKeys.script(provider.id, "claude"), {
-    success: true,
-    data: [
-      { planName: "five_hour", total: 100, used: 0, remaining: 100, unit: "%" },
-      { planName: "seven_day", total: 100, used: 30, remaining: 70, unit: "%" },
-    ],
-  });
+  queryClient.setQueryData(
+    usageKeys.script(provider.id, "claude"),
+    usageData
+      ? { success: true, data: usageData }
+      : {
+          success: true,
+          data: [
+            { planName: "余额", total: 10, used: 3, remaining: 7, unit: "USD" },
+            { planName: "赠送", total: 5, used: 0, remaining: 5, unit: "USD" },
+          ],
+        },
+  );
 
   render(
     <QueryClientProvider client={queryClient}>
@@ -124,5 +131,38 @@ describe("ProviderCard cached usage expansion", () => {
     await user.click(screen.getByRole("button", { name: "收起" }));
     expect(screen.queryByText("expanded-plan-details")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "展开" })).toBeInTheDocument();
+  });
+
+  it("shows percent tiers inline instead of collapsing them into a plan count", () => {
+    // 通用模板按 token_plan 的写法返回多个百分比档时，卡片右侧直接列出各档，
+    // 不再显示「3 个套餐」和展开箭头。
+    renderCard({
+      usageData: [
+        {
+          planName: "five_hour",
+          total: 100,
+          used: 20,
+          remaining: 80,
+          unit: "%",
+        },
+        {
+          planName: "weekly_limit",
+          total: 100,
+          used: 30,
+          remaining: 70,
+          unit: "%",
+        },
+        { planName: "monthly", total: 100, used: 10, remaining: 90, unit: "%" },
+      ],
+    });
+
+    expect(screen.queryByText("3 个套餐")).not.toBeInTheDocument();
+    expect(screen.queryByText("expanded-plan-details")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "展开" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "收起" }),
+    ).not.toBeInTheDocument();
   });
 });
