@@ -77,6 +77,9 @@ pub struct RequestContext {
     pub redaction: Option<std::sync::Arc<crate::redact::PlaceholderTable>>,
     /// 脱敏前基于原文算好的会话指纹（用于 opencode 上游的稳定会话标识）。
     pub conversation_fingerprint: Option<String>,
+    /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
+    /// `agy:<会话>:<步骤>`，和会话日志导入的 ID 一样，两边才不会各记一份。
+    pub usage_request_id: Option<String>,
 }
 
 impl RequestContext {
@@ -119,23 +122,23 @@ impl RequestContext {
             rectifier_config,
             optimizer_config,
             copilot_optimizer_config,
-            current_provider,
+            (current_provider, queue),
             stack_mode,
         ) = state
             .db
             .run_blocking(move |db| {
+                let stack_mode = check_stack && crate::mode::stack::stack_mode_now(&app);
+                let providers = if needs_route {
+                    crate::mode::current::routing_providers(db, &app, check_stack && !stack_mode)?
+                } else {
+                    (None, Vec::new())
+                };
                 Ok((
                     db.get_rectifier_config().unwrap_or_default(),
                     db.get_optimizer_config().unwrap_or_default(),
                     db.get_copilot_optimizer_config().unwrap_or_default(),
-                    if needs_route {
-                        crate::mode::current::provider_in_use(db, &app)
-                            .ok()
-                            .flatten()
-                    } else {
-                        None
-                    },
-                    check_stack && crate::mode::stack::stack_mode_now(&app),
+                    providers,
+                    stack_mode,
                 ))
             })
             .await
@@ -199,9 +202,10 @@ impl RequestContext {
                     // 注意：只在这里调用一次，结果传递给 forwarder，避免重复消耗 HalfOpen 名额
                     state
                         .provider_router
-                        .select_providers_with_current(
+                        .select_providers_from_snapshot(
                             &app_type,
                             current_provider,
+                            queue,
                             app_config.auto_failover_enabled,
                         )
                         .await
@@ -253,6 +257,7 @@ impl RequestContext {
             is_stack,
             redaction: None,
             conversation_fingerprint: None,
+            usage_request_id: None,
         })
     }
 

@@ -28,6 +28,9 @@
 - [ ] `grep -n "ForwardBody::from_parsed" src-tauri/src/proxy/handlers.rs` 与
       `grep -n "apply_request_redaction(&mut body" src-tauri/src/proxy/handlers.rs` 数量一致，
       且每处脱敏都排在对应的 `from_parsed` 之前。
+      例外：`agy_upstream_model_list_with` 的 `from_parsed(Value::Null, Bytes::new())`
+      是空 body 的 GET 模型列表，没有内容可脱敏，不配 `apply_request_redaction`。
+      除它以外，`from_parsed` 比脱敏调用多一处就说明漏了。
 - [ ] 每处脱敏调用都有匹配的 `let mut body_bytes`（脱敏命中后要刷新重放字节）。
 - [ ] 上游新增的转发入口（新 handler、新 endpoint）必须补一处脱敏调用；
       数量对不上就要先确认是不是漏了。
