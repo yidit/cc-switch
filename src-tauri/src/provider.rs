@@ -28,6 +28,20 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
         .unwrap_or(rust_decimal::Decimal::ONE)
 }
 
+/// 该供应商上报的 `input_tokens` 是否已经包含缓存读取/写入。
+///
+/// 默认按 app 类型判断（Anthropic 原生口径不含缓存，OpenAI / Gemini 家族包含）。
+/// 但 Anthropic 兼容中转常常按 OpenAI 的「总量」口径填 `input_tokens`，同时又照
+/// Anthropic 的字段名把命中数再报一遍 `cache_read_input_tokens`——两份字段相加就
+/// 重复计算了。这类供应商可以在表单上单独标注，覆盖 app 类型的判断。
+pub(crate) fn input_includes_cache(provider: &Provider, app_type: &str) -> bool {
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.input_tokens_include_cache)
+        .unwrap_or_else(|| crate::services::sql_helpers::is_cache_inclusive_app(app_type))
+}
+
 // SSOT 模式：不再写供应商副本文件
 
 /// 供应商结构体
@@ -606,6 +620,15 @@ pub struct ProviderMeta {
     /// Explicit opt-in multiplier for future proxy cost estimates. Legacy costMultiplier remains inert.
     #[serde(rename = "billingMultiplier", skip_serializing_if = "Option::is_none")]
     pub billing_multiplier: Option<String>,
+    /// 该供应商上报的 `input_tokens` 是否已包含缓存读写。
+    ///
+    /// 留空按 app 类型判断（Anthropic 原生不含缓存，OpenAI / Gemini 家族包含）。
+    /// Anthropic 兼容中转若按「总量」口径上报，勾选后可避免缓存命中被重复计价。
+    #[serde(
+        rename = "inputTokensIncludeCache",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub input_tokens_include_cache: Option<bool>,
     /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留
     #[serde(rename = "costMultiplier", skip_serializing_if = "Option::is_none")]
     pub cost_multiplier: Option<String>,

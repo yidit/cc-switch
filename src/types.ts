@@ -181,6 +181,12 @@ export interface LocalProxyRequestOverrides {
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
+  /**
+   * 该供应商上报的 input_tokens 是否已包含缓存读写；缺省按 app 类型判断。
+   *
+   * Anthropic 兼容中转若按「总量」口径上报，勾选后可避免缓存命中被重复计价。
+   */
+  inputTokensIncludeCache?: boolean;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;
   // 是否在切换/同步到 live 时应用通用配置片段

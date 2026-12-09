@@ -770,6 +770,9 @@ pub(crate) fn create_usage_collector(
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
     let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+    // 输入口径同样在请求开始时快照，避免记账时供应商被改或删除。
+    let input_includes_cache =
+        crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
     let request_model = ctx.request_model.clone();
     // 流式事件缺失模型名时的归因兜底：映射后的出站模型（路由接管真值）优先，
     // 其次才是客户端请求别名
@@ -819,6 +822,7 @@ pub(crate) fn create_usage_collector(
                         status_code,
                         Some(session_id),
                         usage_request_id,
+                        input_includes_cache,
                     )
                     .await;
                 });
@@ -848,6 +852,7 @@ pub(crate) fn create_usage_collector(
                         status_code,
                         Some(session_id),
                         usage_request_id,
+                        input_includes_cache,
                     )
                     .await;
                 });
@@ -878,6 +883,9 @@ fn spawn_log_usage(
     let provider_id = ctx.provider.id.clone();
     let multiplier = crate::provider::billing_multiplier(&ctx.provider);
     let app_type_str = ctx.app_type_str.to_string();
+    // 输入口径同样在请求开始时快照
+    let input_includes_cache =
+        crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
     let model = model.to_string();
     let request_model = request_model.to_string();
     // 「按请求计价」模式的锚点：映射后的出站模型，无映射时等于 request_model
@@ -905,6 +913,7 @@ fn spawn_log_usage(
             status_code,
             Some(session_id),
             usage_request_id,
+            input_includes_cache,
         )
         .await;
     });
@@ -940,6 +949,7 @@ async fn log_usage_internal(
     status_code: u16,
     session_id: Option<String>,
     request_id: Option<String>,
+    input_includes_cache: bool,
 ) {
     use super::usage::logger::UsageLogger;
 
@@ -983,6 +993,7 @@ async fn log_usage_internal(
         } else {
             model.clone()
         };
+        // 输入口径由调用方按请求开始时的供应商快照算好传入。
         logger.log_with_calculation(
             request_id,
             provider_id,
@@ -998,6 +1009,7 @@ async fn log_usage_internal(
             session_id,
             None, // provider_type
             is_streaming,
+            input_includes_cache,
         )
     });
     if let Err(e) = write.await.unwrap_or_else(|e| {
@@ -1670,6 +1682,7 @@ mod tests {
                 200,
                 None,
                 None,
+                false,
             )
             .await;
         }
@@ -2367,6 +2380,7 @@ mod tests {
             200,
             None,
             None,
+            false,
         )
         .await;
 
@@ -2420,6 +2434,7 @@ mod tests {
                 200,
                 Some("session".into()),
                 id.map(str::to_string),
+                false,
             )
             .await;
         }
@@ -2483,6 +2498,7 @@ mod tests {
             200,
             None,
             None,
+            false,
         )
         .await;
 
@@ -2581,6 +2597,7 @@ mod tests {
                 200,
                 None,
                 None,
+                false,
             )
             .await;
         });

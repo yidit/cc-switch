@@ -664,6 +664,7 @@ fn extract_gateway_token(headers: &axum::http::HeaderMap) -> Option<String> {
 /// 支持 OpenAI Chat Completions 和 Responses API 两种格式的转换
 struct ClaudeUsageLog {
     multiplier: rust_decimal::Decimal,
+    input_includes_cache: bool,
     model: String,
     request_model: String,
     outbound_model: String,
@@ -703,6 +704,10 @@ fn prepare_claude_usage_log(
         app_type: ctx.app_type_str,
         provider_id: ctx.provider.id.clone(),
         multiplier: crate::provider::billing_multiplier(&ctx.provider),
+        input_includes_cache: crate::provider::input_includes_cache(
+            &ctx.provider,
+            ctx.app_type_str,
+        ),
         session_id: ctx.session_id.clone(),
         usage,
         latency_ms: ctx.latency_ms(),
@@ -726,6 +731,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         log.is_streaming,
         log.status_code,
         Some(log.session_id),
+        log.input_includes_cache,
     )
     .await;
 }
@@ -850,6 +856,9 @@ async fn handle_claude_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            // 输入口径同样在请求开始时快照，避免记账时供应商被改或删除。
+            let input_includes_cache =
+                crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
             let request_model = ctx.request_model.clone();
             // 上游/转换层未回显模型时，优先用映射后的出站模型兜底（路由接管真值），
             // 其次才是客户端请求别名。空字符串视为缺失（转换器对无回显上游会合成 ""）。
@@ -903,6 +912,7 @@ async fn handle_claude_transform(
                                 true,
                                 status_code,
                                 Some(session_id),
+                                input_includes_cache,
                             )
                             .await;
                         });
@@ -1919,6 +1929,9 @@ async fn handle_codex_xai_native_responses_rewrite(
                     let state = state.clone();
                     let provider_id = ctx.provider.id.clone();
                     let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+                    // 输入口径同样在请求开始时快照，避免记账时供应商被改或删除。
+                    let input_includes_cache =
+                        crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
                     let session_id = ctx.session_id.clone();
                     let latency_ms = ctx.latency_ms();
                     async move {
@@ -1936,6 +1949,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                             false,
                             status.as_u16(),
                             Some(session_id),
+                            input_includes_cache,
                         )
                         .await;
                     }
@@ -2007,6 +2021,9 @@ async fn handle_codex_chat_to_responses_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            // 输入口径同样在请求开始时快照，避免记账时供应商被改或删除。
+            let input_includes_cache =
+                crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
             let request_model = ctx.request_model.clone();
             // 接管/模型覆写场景的归因兜底：出站真值优先于客户端请求别名
             let fallback_model = ctx
@@ -2060,6 +2077,7 @@ async fn handle_codex_chat_to_responses_transform(
                             true,
                             status.as_u16(),
                             Some(session_id),
+                            input_includes_cache,
                         )
                         .await;
                     });
@@ -2164,6 +2182,9 @@ async fn handle_codex_chat_to_responses_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            // 输入口径同样在请求开始时快照，避免记账时供应商被改或删除。
+            let input_includes_cache =
+                crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
             let session_id = ctx.session_id.clone();
             let latency_ms = ctx.latency_ms();
             async move {
@@ -2181,6 +2202,7 @@ async fn handle_codex_chat_to_responses_transform(
                     false,
                     status.as_u16(),
                     Some(session_id),
+                    input_includes_cache,
                 )
                 .await;
             }
@@ -2363,6 +2385,9 @@ async fn handle_codex_anthropic_to_responses_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+            // 输入口径同样在请求开始时快照，避免记账时供应商被改或删除。
+            let input_includes_cache =
+                crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
             let session_id = ctx.session_id.clone();
             let latency_ms = ctx.latency_ms();
             async move {
@@ -2380,6 +2405,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     false,
                     status.as_u16(),
                     Some(session_id),
+                    input_includes_cache,
                 )
                 .await;
             }
@@ -2424,6 +2450,8 @@ fn build_codex_anthropic_sse_response(
         let state = state.clone();
         let provider_id = ctx.provider.id.clone();
         let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+        let input_includes_cache =
+            crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
         let request_model = ctx.request_model.clone();
         let fallback_model = ctx
             .outbound_model
@@ -2470,6 +2498,7 @@ fn build_codex_anthropic_sse_response(
                         true,
                         status.as_u16(),
                         Some(session_id),
+                        input_includes_cache,
                     )
                     .await;
                 });
@@ -3888,6 +3917,7 @@ async fn log_usage(
     is_streaming: bool,
     status_code: u16,
     session_id: Option<String>,
+    input_includes_cache: bool,
 ) {
     use super::usage::logger::UsageLogger;
 
@@ -3915,6 +3945,7 @@ async fn log_usage(
         } else {
             model.clone()
         };
+        // 输入口径由调用方按请求开始时的供应商快照算好传入。
         logger.log_with_calculation(
             request_id,
             provider_id,
@@ -3930,6 +3961,7 @@ async fn log_usage(
             session_id,
             None, // provider_type
             is_streaming,
+            input_includes_cache,
         )
     });
     if let Err(e) = write.await.unwrap_or_else(|e| {

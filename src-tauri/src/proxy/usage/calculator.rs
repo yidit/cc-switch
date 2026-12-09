@@ -49,6 +49,23 @@ impl CostCalculator {
         )
     }
 
+    /// 与 [`Self::calculate_for_app`] 相同，但输入口径由供应商配置覆盖。
+    pub fn try_calculate(
+        usage: &TokenUsage,
+        pricing: Option<&ModelPricing>,
+        cost_multiplier: Decimal,
+        input_includes_cache_read: bool,
+    ) -> Option<CostBreakdown> {
+        pricing.map(|p| {
+            Self::calculate_with_cache_semantics(
+                usage,
+                p,
+                cost_multiplier,
+                input_includes_cache_read,
+            )
+        })
+    }
+
     pub(crate) fn calculate_with_cache_semantics(
         usage: &TokenUsage,
         pricing: &ModelPricing,
@@ -230,6 +247,30 @@ mod tests {
             Decimal::from_str("0.000375").unwrap()
         );
         assert_eq!(cost.total_cost, Decimal::from_str("0.010035").unwrap());
+    }
+
+    /// 同一份 usage，供应商口径不同 → 输入费用不同（缓存命中不按全价重复计）。
+    #[test]
+    fn try_calculate_follows_supplier_cache_semantics() {
+        let usage = TokenUsage {
+            input_tokens: 1000,
+            output_tokens: 0,
+            cache_read_tokens: 800,
+            cache_creation_tokens: 0,
+            ..Default::default()
+        };
+        let pricing = ModelPricing::from_strings("1.0", "2.0", "0.1", "1.25").unwrap();
+
+        // Anthropic 原生口径：input 已是 fresh，1000 全按输入价
+        let fresh = CostCalculator::try_calculate(&usage, Some(&pricing), Decimal::ONE, false)
+            .expect("有定价即有成本");
+        assert_eq!(fresh.input_cost, Decimal::from_str("0.001").unwrap());
+
+        // 供应商按总量上报：先扣掉缓存命中的 800，只剩 200 按输入价
+        let total = CostCalculator::try_calculate(&usage, Some(&pricing), Decimal::ONE, true)
+            .expect("有定价即有成本");
+        assert_eq!(total.input_cost, Decimal::from_str("0.0002").unwrap());
+        assert_eq!(total.cache_read_cost, fresh.cache_read_cost);
     }
 
     #[test]

@@ -39,16 +39,17 @@ struct UsageSemantic {
 }
 
 impl UsageSemantic {
-    fn from_log(log: &RequestLog, input_token_semantics: i64) -> Self {
+    /// `usage` 是落库前归一后的 token（与 `from_log` 的调用方保持一致）。
+    fn from_log(log: &RequestLog, input_token_semantics: i64, usage: &TokenUsage) -> Self {
         Self {
             app_type: log.app_type.clone(),
             provider_id: log.provider_id.clone(),
             model: log.model.clone(),
             input_token_semantics,
-            input_tokens: log.usage.input_tokens,
-            output_tokens: log.usage.output_tokens,
-            cache_read_tokens: log.usage.cache_read_tokens,
-            cache_creation_tokens: log.usage.cache_creation_tokens,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_creation_tokens: usage.cache_creation_tokens,
             status_code: log.status_code,
         }
     }
@@ -99,6 +100,12 @@ pub struct RequestLog {
     pub is_streaming: bool,
     /// 成本倍数
     pub cost_multiplier: String,
+    /// 上游上报的 `input_tokens` 是否已包含缓存读写（计价与归一都按它走）。
+    ///
+    /// 由供应商配置决定（见 `provider::input_includes_cache`）。为真时落库前会把
+    /// 输入换成 fresh 值，`input_token_semantics` 照旧写 FRESH——这样既不影响
+    /// 计价，也让已有的 SQL 归一、命中率、回填逻辑无需感知这个开关。
+    pub input_includes_cache: bool,
 }
 
 /// 使用量记录器
@@ -114,6 +121,22 @@ impl<'a> UsageLogger<'a> {
     /// 记录成功的请求
     pub fn log_request(&self, log: &RequestLog) -> Result<(), AppError> {
         let conn = crate::database::lock_conn!(self.db.conn);
+
+        // 供应商按「总量」口径上报时，落库前换成 fresh 输入：计价的扣减在
+        // CostCalculator 里已经做过，这里只让库里的数值维持 Anthropic 语义，
+        // 从而不必改动 fresh_input_sql / 命中率 / 缺价回填。
+        let usage = if log.input_includes_cache
+            && !crate::services::sql_helpers::is_cache_inclusive_app(log.app_type.as_str())
+        {
+            let mut usage = log.usage.clone();
+            usage.input_tokens = usage
+                .input_tokens
+                .saturating_sub(usage.cache_read_tokens)
+                .saturating_sub(usage.cache_creation_tokens);
+            usage
+        } else {
+            log.usage.clone()
+        };
 
         let (input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost) =
             if let Some(cost) = &log.cost {
@@ -141,7 +164,7 @@ impl<'a> UsageLogger<'a> {
             } else {
                 INPUT_TOKEN_SEMANTICS_FRESH
             };
-        let semantic = UsageSemantic::from_log(log, input_token_semantics);
+        let semantic = UsageSemantic::from_log(log, input_token_semantics, &usage);
         let existing = Self::load_existing_semantic(&conn, &log.request_id)?;
 
         let (request_id, replace_session_log, collision) = match existing {
@@ -203,10 +226,10 @@ impl<'a> UsageLogger<'a> {
                     log.model,
                     log.request_model,
                     log.pricing_model,
-                    log.usage.input_tokens,
-                    log.usage.output_tokens,
-                    log.usage.cache_read_tokens,
-                    log.usage.cache_creation_tokens,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cache_read_tokens,
+                    usage.cache_creation_tokens,
                     input_token_semantics,
                     input_cost,
                     output_cost,
@@ -306,6 +329,8 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: "1.0".to_string(),
+            // 错误行没有 usage，口径不影响落库值
+            input_includes_cache: false,
         };
 
         self.log_request(&log)
@@ -359,6 +384,7 @@ impl<'a> UsageLogger<'a> {
         session_id: Option<String>,
         provider_type: Option<String>,
         is_streaming: bool,
+        input_includes_cache: bool,
     ) -> Result<(), AppError> {
         let pricing = self.get_model_pricing(&pricing_model)?;
 
@@ -371,8 +397,13 @@ impl<'a> UsageLogger<'a> {
             log::warn!("[USG-002] 模型定价未找到，成本将记录为 0: {pricing_model}");
         }
 
-        let cost =
-            CostCalculator::try_calculate_for_app(&app_type, &usage, pricing.as_ref(), multiplier);
+        // 按供应商的上报口径计价：含缓存时先扣掉读/写，再分别按缓存单价计。
+        let cost = CostCalculator::try_calculate(
+            &usage,
+            pricing.as_ref(),
+            multiplier,
+            input_includes_cache,
+        );
 
         let log = RequestLog {
             request_id,
@@ -391,6 +422,7 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: multiplier.normalize().to_string(),
+            input_includes_cache,
         };
 
         self.log_request(&log)
@@ -400,6 +432,7 @@ impl<'a> UsageLogger<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::str::FromStr;
 
     #[test]
     fn billing_multiplier_applies_to_all_models_and_preserves_history() -> Result<(), AppError> {
@@ -439,6 +472,7 @@ mod tests {
                 200,
                 None,
                 None,
+                false,
                 false,
             )?;
         }
@@ -494,6 +528,7 @@ mod tests {
             None,
             None,
             true,
+            false,
         )?;
         let conn = crate::database::lock_conn!(db.conn);
         let stored: String = conn.query_row(
@@ -547,6 +582,7 @@ mod tests {
             provider_type: Some("codex".to_string()),
             is_streaming: true,
             cost_multiplier: "1".to_string(),
+            input_includes_cache: false,
         }
     }
 
@@ -592,6 +628,7 @@ mod tests {
             None,
             Some("claude".to_string()),
             false,
+            false,
         )?;
 
         // 验证记录已插入
@@ -605,6 +642,63 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1);
         assert_eq!(request_model, "req-model");
+        Ok(())
+    }
+
+    /// 供应商按「总量」口径上报时，落库前把输入换成 fresh：库里的数值仍是
+    /// Anthropic 语义，`fresh_input_sql` 与命中率不必感知这个开关。
+    #[test]
+    fn cache_inclusive_claude_row_stores_fresh_input_and_bills_once() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million, cache_read_cost_per_million)
+                 VALUES ('glm', 'GLM', '1.0', '2.0', '0.1')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let logger = UsageLogger::new(&db);
+        // 上游：input=1000（含缓存 800），cache_read=800
+        logger.log_with_calculation(
+            "cache-inclusive".to_string(),
+            "openkodo".to_string(),
+            Decimal::ONE,
+            "claude".to_string(),
+            "glm".to_string(),
+            "glm".to_string(),
+            "glm".to_string(),
+            TokenUsage {
+                input_tokens: 1000,
+                output_tokens: 0,
+                cache_read_tokens: 800,
+                ..Default::default()
+            },
+            1,
+            None,
+            200,
+            None,
+            None,
+            false,
+            true,
+        )?;
+
+        let conn = crate::database::lock_conn!(db.conn);
+        let (input, semantics, input_cost): (i64, i64, String) = conn.query_row(
+            "SELECT input_tokens, input_token_semantics, input_cost_usd
+             FROM proxy_request_logs WHERE request_id = 'cache-inclusive'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(input, 200, "落库的输入应是 fresh 值（1000 - 800）");
+        assert_eq!(semantics, INPUT_TOKEN_SEMANTICS_FRESH);
+        // 200 token × $1/M = 0.0002，而不是把 1000 全按输入价算成 0.001
+        assert_eq!(
+            Decimal::from_str(&input_cost).unwrap(),
+            Decimal::from_str("0.0002").unwrap()
+        );
         Ok(())
     }
 
@@ -861,6 +955,7 @@ mod tests {
             provider_type: Some("grokbuild".to_string()),
             is_streaming: false,
             cost_multiplier: "1".to_string(),
+            input_includes_cache: false,
         };
 
         logger.log_request(&log)?;

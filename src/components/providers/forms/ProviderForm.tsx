@@ -532,6 +532,9 @@ function ProviderFormFull({
     setPromptCacheRouting(initialData?.meta?.promptCacheRouting ?? "auto");
     setCustomUserAgent(initialData?.meta?.customUserAgent ?? "");
     setBillingMultiplier(initialData?.meta?.billingMultiplier ?? "");
+    setInputTokensIncludeCache(
+      initialData?.meta?.inputTokensIncludeCache ?? false,
+    );
     setLocalProxyHeadersOverride(
       formatRequestOverrideObject(
         initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -801,6 +804,12 @@ function ProviderFormFull({
   // 只有走本地路由的应用记得到按供应商的花费；官方卡的花费跟单价无关，不显示。
   const supportsBillingMultiplier =
     appHas(appId, "localProxy") && category !== "official";
+  // 输入口径只在 Claude 系表单暴露：其他应用的输入本就按「含缓存」口径处理。
+  const supportsInputTokensIncludeCache =
+    appId === "claude" && category !== "official";
+  const [inputTokensIncludeCache, setInputTokensIncludeCache] = useState(
+    initialData?.meta?.inputTokensIncludeCache ?? false,
+  );
   const [localProxyHeadersOverride, setLocalProxyHeadersOverride] =
     useState<string>(() =>
       formatRequestOverrideObject(
@@ -2400,6 +2409,11 @@ function ProviderFormFull({
         nextMeta.billingMultiplier = billingMultiplier.trim();
       else delete nextMeta.billingMultiplier;
     }
+    if (supportsInputTokensIncludeCache && inputTokensIncludeCache) {
+      nextMeta.inputTokensIncludeCache = true;
+    } else {
+      delete nextMeta.inputTokensIncludeCache;
+    }
     payload.meta = nextMeta;
 
     await onSubmit(payload);
@@ -3126,6 +3140,12 @@ function ProviderFormFull({
               billingMultiplier={billingMultiplier}
               onBillingMultiplierChange={
                 supportsBillingMultiplier ? setBillingMultiplier : undefined
+              }
+              inputTokensIncludeCache={inputTokensIncludeCache}
+              onInputTokensIncludeCacheChange={
+                supportsInputTokensIncludeCache
+                  ? setInputTokensIncludeCache
+                  : undefined
               }
               localProxyHeadersOverride={localProxyHeadersOverride}
               onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
