@@ -4058,6 +4058,7 @@ mod tests {
     };
     use bytes::Bytes;
     use http_body_util::BodyExt;
+    use serde_json::json;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
