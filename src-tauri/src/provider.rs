@@ -34,12 +34,19 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
 /// 但 Anthropic 兼容中转常常按 OpenAI 的「总量」口径填 `input_tokens`，同时又照
 /// Anthropic 的字段名把命中数再报一遍 `cache_read_input_tokens`——两份字段相加就
 /// 重复计算了。这类供应商可以在表单上单独标注，覆盖 app 类型的判断。
+///
+/// 「含缓存」的 app（codex / gemini / grokbuild / agy）不允许覆盖成 `false`：
+/// 它们的解析器读的就是上游原值，改成 fresh 口径会让缓存少扣一次、多计费。
+/// 这种标记只可能来自旧数据或同步进来的 meta，表单本身不暴露。
 pub(crate) fn input_includes_cache(provider: &Provider, app_type: &str) -> bool {
+    if crate::services::sql_helpers::is_cache_inclusive_app(app_type) {
+        return true;
+    }
     provider
         .meta
         .as_ref()
         .and_then(|meta| meta.input_tokens_include_cache)
-        .unwrap_or_else(|| crate::services::sql_helpers::is_cache_inclusive_app(app_type))
+        .unwrap_or(false)
 }
 
 // SSOT 模式：不再写供应商副本文件
@@ -1330,6 +1337,40 @@ mod tests {
     };
     use serde_json::json;
     use std::collections::HashMap;
+
+    /// 「含缓存」的 app 一律返回 true，meta 里的标记不能把它改成 fresh 口径：
+    /// 这些 app 的解析器读上游原值，改成 false 会少扣一次缓存、多计费。
+    #[test]
+    fn cache_inclusive_apps_ignore_the_provider_flag() {
+        let mut provider = Provider::with_id("p".to_string(), "P".to_string(), json!({}), None);
+        provider.meta = Some(ProviderMeta {
+            input_tokens_include_cache: Some(false),
+            ..ProviderMeta::default()
+        });
+        for app_type in ["codex", "gemini", "grokbuild", "agy"] {
+            assert!(
+                super::input_includes_cache(&provider, app_type),
+                "{app_type} 必须按含缓存口径记账"
+            );
+        }
+    }
+
+    #[test]
+    fn claude_follows_the_provider_flag_with_fresh_default() {
+        let mut provider = Provider::with_id("p".to_string(), "P".to_string(), json!({}), None);
+        // Anthropic 原生口径：默认不含缓存
+        assert!(!super::input_includes_cache(&provider, "claude"));
+        assert!(!super::input_includes_cache(&provider, "claude-desktop"));
+
+        // Anthropic 兼容中转按 OpenAI 总量口径上报时，表单可覆盖
+        provider.meta = Some(ProviderMeta {
+            input_tokens_include_cache: Some(true),
+            ..ProviderMeta::default()
+        });
+        assert!(super::input_includes_cache(&provider, "claude"));
+        // 覆盖不适用于含缓存的 app
+        assert!(super::input_includes_cache(&provider, "codex"));
+    }
 
     #[test]
     fn proxy_injected_oauth_excludes_codex_oauth() {

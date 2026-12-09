@@ -105,4 +105,71 @@ describe("provider input token cache semantics", () => {
     await screen.findByRole("button", { name: "save-provider" });
     expect(container.querySelector("#claude-input-includes-cache")).toBeNull();
   });
+
+  it.each(["openai_chat", "openai_responses", "gemini_native"] as const)(
+    "is hidden for %s format, whose conversion layer already normalizes input",
+    async (apiFormat) => {
+      const { container } = render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <ProviderForm
+            appId="claude"
+            providerId="relay"
+            initialData={{
+              name: "Relay",
+              settingsConfig: {
+                env: {
+                  ANTHROPIC_AUTH_TOKEN: "test",
+                  ANTHROPIC_BASE_URL: "https://example.com",
+                },
+              },
+              meta: { apiFormat },
+            }}
+            submitLabel="save-provider"
+            onSubmit={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await screen.findByRole("button", { name: "save-provider" });
+      expect(
+        container.querySelector("#claude-input-includes-cache"),
+      ).toBeNull();
+    },
+  );
+
+  it("drops a stale flag when the card is saved with a converted format", async () => {
+    const submit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <ProviderForm
+          appId="claude"
+          providerId="relay"
+          initialData={{
+            name: "Relay",
+            settingsConfig: {
+              env: {
+                ANTHROPIC_AUTH_TOKEN: "test",
+                ANTHROPIC_BASE_URL: "https://example.com",
+              },
+            },
+            // 旧版本在 openai_responses 卡上也可能存过这个标记
+            meta: {
+              apiFormat: "openai_responses",
+              inputTokensIncludeCache: true,
+            },
+          }}
+          submitLabel="save-provider"
+          onSubmit={submit}
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "save-provider" }),
+    );
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].meta).not.toHaveProperty(
+      "inputTokensIncludeCache",
+    );
+  });
 });

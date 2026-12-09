@@ -704,10 +704,12 @@ fn prepare_claude_usage_log(
         app_type: ctx.app_type_str,
         provider_id: ctx.provider.id.clone(),
         multiplier: crate::provider::billing_multiplier(&ctx.provider),
-        input_includes_cache: crate::provider::input_includes_cache(
-            &ctx.provider,
-            ctx.app_type_str,
-        ),
+        // 本函数的调用方全是格式转换路径（openai_chat / openai_responses /
+        // gemini_native → Anthropic），转换层已经把上游含缓存的 input 减成
+        // fresh 值（见 transform_responses::build_anthropic_usage_from_responses、
+        // transform::openai_to_anthropic、streaming_gemini::build_anthropic_usage）。
+        // 这里再按供应商标记扣一次就成了双重扣减，新增输入会被扣成 0。
+        input_includes_cache: false,
         session_id: ctx.session_id.clone(),
         usage,
         latency_ms: ctx.latency_ms(),
@@ -856,9 +858,6 @@ async fn handle_claude_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
-            // 输入口径同样在请求开始时快照，避免记账时供应商被改或删除。
-            let input_includes_cache =
-                crate::provider::input_includes_cache(&ctx.provider, ctx.app_type_str);
             let request_model = ctx.request_model.clone();
             // 上游/转换层未回显模型时，优先用映射后的出站模型兜底（路由接管真值），
             // 其次才是客户端请求别名。空字符串视为缺失（转换器对无回显上游会合成 ""）。
@@ -912,7 +911,9 @@ async fn handle_claude_transform(
                                 true,
                                 status_code,
                                 Some(session_id),
-                                input_includes_cache,
+                                // 转换层已把上游的「含缓存」输入减成 fresh 值，
+                                // 这里不能再按供应商口径扣一次。
+                                false,
                             )
                             .await;
                         });
@@ -4736,6 +4737,55 @@ data: [DONE]\n\n";
         assert_eq!(anthropic["content"][0]["type"], "text");
         assert_eq!(anthropic["content"][0]["text"], "Hi");
         assert_eq!(anthropic["stop_reason"], "end_turn");
+    }
+
+    /// 转换路径的记账不能再按供应商标记扣缓存：转换层已经把上游含缓存的
+    /// input_tokens 减成 fresh 值，二次扣减会把新增输入扣成 0。
+    #[tokio::test]
+    async fn converted_responses_usage_is_billed_once_despite_provider_flag() {
+        use crate::mode::stack::StackTarget;
+        use crate::provider::{Provider, ProviderMeta};
+        use crate::proxy::{handler_context::RequestContext, server::ProxyState};
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        let mut provider = Provider::with_id("relay".into(), "Relay".into(), json!({}), None);
+        // 模拟旧数据/同步带进来的标记：这时若按标记扣一次就会双重扣减
+        provider.meta = Some(ProviderMeta {
+            input_tokens_include_cache: Some(true),
+            ..ProviderMeta::default()
+        });
+        let ctx = RequestContext::new(
+            &state,
+            &json!({"model": "claude-sonnet-5"}),
+            &HeaderMap::new(),
+            crate::app_config::AppType::Claude,
+            "Claude",
+            "claude",
+            Some(StackTarget {
+                provider,
+                upstream_model: "claude-sonnet-5".into(),
+                original_model: "claude-sonnet-5".into(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        // 转换层输出的 Anthropic 形状：input 已经是 fresh 值
+        let response = json!({
+            "id": "msg_1",
+            "model": "claude-sonnet-5",
+            "usage": {
+                "input_tokens": 200,
+                "output_tokens": 10,
+                "cache_read_input_tokens": 800
+            }
+        });
+        let log = super::prepare_claude_usage_log(&ctx, &response, 200, false).unwrap();
+        assert!(
+            !log.input_includes_cache,
+            "转换路径必须按 fresh 口径记账，否则缓存会被扣两次"
+        );
+        assert_eq!(log.usage.input_tokens, 200);
     }
 
     #[tokio::test]

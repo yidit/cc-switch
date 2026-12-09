@@ -805,9 +805,13 @@ function ProviderFormFull({
   // 只有走本地路由的应用记得到按供应商的花费；官方卡的花费跟单价无关，不显示。
   const supportsBillingMultiplier =
     appHas(appId, "localProxy") && category !== "official";
-  // 输入口径只在 Claude 系表单暴露：其他应用的输入本就按「含缓存」口径处理。
+  // 输入口径只在 Anthropic 原生格式的 Claude 卡上暴露：其他应用本就按「含缓存」
+  // 口径解析；claude 走 openai_chat / openai_responses / gemini_native 时，
+  // 转换层已经把上游的含缓存输入减成 fresh 值，再标注只会双重扣减。
   const supportsInputTokensIncludeCache =
-    appId === "claude" && category !== "official";
+    appId === "claude" &&
+    category !== "official" &&
+    localApiFormat === "anthropic";
   const [inputTokensIncludeCache, setInputTokensIncludeCache] = useState(
     initialData?.meta?.inputTokensIncludeCache ?? false,
   );
