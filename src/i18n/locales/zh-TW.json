@@ -2186,7 +2186,7 @@
     "directModeFormatInUse": "這張卡正在直連使用：改成這種格式後儲存，請求會失敗。請先切到路由或聚合。",
     "directModeFormatSwitch": "直連模式下用不了這種格式，切到路由或聚合後才能用這張卡。",
     "inputTokensIncludeCache": "輸入 token 已包含快取",
-    "inputTokensIncludeCacheHelp": "供應商上報的 input_tokens 已含快取命中（OpenAI 口徑），且另外上報 cache_read_input_tokens。勾選後快取只按快取價計一次。"
+    "inputTokensIncludeCacheHelp": "供應商的 input_tokens 已把快取命中算進去（OpenAI 口徑），同時又另外上報 cache_read_input_tokens。勾選後快取部分不會被重複計費。"
   },
   "copilot": {
     "automaticFormat": "由路由依模型自動選擇",

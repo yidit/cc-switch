@@ -2186,7 +2186,7 @@
     "directModeFormatInUse": "这张卡正在直连使用：改成这种格式后保存，请求会失败。请先切到路由或聚合。",
     "directModeFormatSwitch": "直连模式下用不了这种格式，切到路由或聚合后才能用这张卡。",
     "inputTokensIncludeCache": "输入 token 已包含缓存",
-    "inputTokensIncludeCacheHelp": "供应商上报的 input_tokens 已含缓存命中（OpenAI 口径），且另外上报 cache_read_input_tokens。勾选后缓存只按缓存价计一次。"
+    "inputTokensIncludeCacheHelp": "供应商的 input_tokens 已经把缓存命中算进去了（OpenAI 口径），同时又单独上报 cache_read_input_tokens。勾选后缓存部分不会被重复计费。"
   },
   "copilot": {
     "automaticFormat": "由路由按模型自动选择",

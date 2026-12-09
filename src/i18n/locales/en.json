@@ -2186,7 +2186,7 @@
     "directModeFormatInUse": "This card is in use in direct mode: saving it with this format makes requests fail. Switch to routing or Aggregation first.",
     "directModeFormatSwitch": "This format doesn't work in direct mode; switch to routing or Aggregation to use this card.",
     "inputTokensIncludeCache": "Input tokens already include cache",
-    "inputTokensIncludeCacheHelp": "The provider's input_tokens already contains cache hits (OpenAI semantics) and also reports cache_read_input_tokens. Tick this so cache reads are billed once, at the cache rate."
+    "inputTokensIncludeCacheHelp": "The provider already counts cache hits inside input_tokens (OpenAI style) and reports cache_read_input_tokens as well. Tick this so the cached part isn't charged twice."
   },
   "copilot": {
     "automaticFormat": "Selected automatically by routing",

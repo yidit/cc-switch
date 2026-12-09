@@ -2115,7 +2115,7 @@
     "directModeFormatInUse": "Bu kart doğrudan modda kullanılıyor: bu formatta kaydedilmesi isteklerin başarısız olmasına neden olur. Önce yönlendirmeye veya Birleştirme'ya geçin.",
     "directModeFormatSwitch": "Bu biçim doğrudan modda çalışmaz; Bu kartı kullanmak için yönlendirmeye veya Birleştirme'ya geçin.",
     "inputTokensIncludeCache": "Girdi token'ları önbelleği içeriyor",
-    "inputTokensIncludeCacheHelp": "Sağlayıcının input_tokens değeri önbellek isabetlerini zaten içerir (OpenAI anlamı) ve cache_read_input_tokens ayrıca bildirilir. Etkinleştirirseniz önbellek yalnızca önbellek fiyatıyla bir kez hesaplanır."
+    "inputTokensIncludeCacheHelp": "Sağlayıcının input_tokens değeri önbellek isabetlerini zaten içeriyor ve cache_read_input_tokens ayrıca bildiriliyor. Etkinleştirirseniz önbellek iki kez hesaplanmaz."
   },
   "copilot": {
     "autoModelName": "GitHub Copilot Auto",
