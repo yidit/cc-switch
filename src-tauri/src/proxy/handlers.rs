@@ -1489,23 +1489,35 @@ async fn handle_responses_for_app(
         return restore_transformed_response(response, &ctx).await;
     }
 
-    // Native Responses passthrough to a strict gateway (xAI) or Grok Build:
-    // restore flattened function-call names and rewrite whole-float tool
-    // arguments for xAI, and ensure output_text.annotations for Grok Build.
-    let xai_native = super::providers::provider_needs_responses_namespace_flatten(
+    // Native Responses passthrough that needs namespace restoration (xAI or
+    // OpenCode-Muse), xAI argument/schema compatibility, and/or Grok Build
+    // output_text.annotations normalization.
+    let restore_namespaces = super::providers::provider_needs_responses_namespace_flatten(
+        &ctx.provider,
+        ctx.outbound_model.as_deref(),
+    );
+    let xai_sanitize = super::providers::provider_needs_xai_responses_sanitize(
         &ctx.provider,
         ctx.outbound_model.as_deref(),
     );
     let add_annotations = matches!(app_type, AppType::GrokBuild);
-    if should_use_native_responses_compat(xai_native, add_annotations) {
+    let rewrite_options = NativeResponsesRewriteOptions {
+        restore_namespaces,
+        xai_sanitize,
+        add_output_text_annotations: add_annotations,
+    };
+    if should_use_native_responses_compat(
+        rewrite_options.restore_namespaces || rewrite_options.xai_sanitize,
+        rewrite_options.add_output_text_annotations,
+    ) {
+        // 本 fork：改写后的响应要先还原脱敏占位符再返回客户端。
         let response = handle_codex_xai_native_responses_rewrite(
             response,
             &ctx,
             &state,
             connection_guard,
             namespace_restore_map,
-            xai_native,
-            add_annotations,
+            rewrite_options,
         )
         .await?;
         return restore_transformed_response(response, &ctx).await;
@@ -1790,10 +1802,18 @@ async fn handle_codex_late_arguments_repair(
         })
 }
 
-/// Response handler for native Responses to xAI (direct or Copilot): restore
-/// flattened `function_call` names and rewrite whole-float tool arguments.
-/// Error bodies pass through unchanged. Usage is collected exactly as
-/// `process_response` would (same `CODEX_PARSER_CONFIG`).
+/// Response handler for native Responses routes that need namespace restoration
+/// (xAI or OpenCode-Muse), xAI request/response sanitization (direct, Copilot,
+/// or related routes), and/or Grok Build annotation normalization. Error bodies
+/// pass through unchanged. Usage is collected exactly as `process_response`
+/// would (same `CODEX_PARSER_CONFIG`).
+#[derive(Clone, Copy, Debug)]
+struct NativeResponsesRewriteOptions {
+    restore_namespaces: bool,
+    xai_sanitize: bool,
+    add_output_text_annotations: bool,
+}
+
 async fn handle_codex_xai_native_responses_rewrite(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -1803,9 +1823,13 @@ async fn handle_codex_xai_native_responses_rewrite(
         String,
         transform_codex_responses_namespace::NamespacedName,
     >,
-    xai_native: bool,
-    add_output_text_annotations: bool,
+    options: NativeResponsesRewriteOptions,
 ) -> Result<axum::response::Response, ProxyError> {
+    let NativeResponsesRewriteOptions {
+        restore_namespaces,
+        xai_sanitize,
+        add_output_text_annotations,
+    } = options;
     let status = response.status();
 
     // Error bodies (and any non-SSE, non-success response) never contain
@@ -1834,7 +1858,7 @@ async fn handle_codex_xai_native_responses_rewrite(
         let stream = codex_native_responses_stream(response, ctx);
         let needs_late_arguments_repair = (matches!(ctx.app_type, AppType::Codex)
             && ctx.provider.is_github_copilot())
-            || (!xai_native
+            || (!xai_sanitize
                 && super::providers::provider_needs_responses_late_arguments_repair(&ctx.provider));
         let stream: std::pin::Pin<
             Box<dyn futures::Stream<Item = Result<Bytes, std::io::Error>> + Send>,
@@ -1851,7 +1875,8 @@ async fn handle_codex_xai_native_responses_rewrite(
             transform_codex_responses_xai_sanitize::create_xai_native_responses_sse_stream(
                 stream,
                 restore_map,
-                xai_native,
+                restore_namespaces,
+                xai_sanitize,
                 add_output_text_annotations,
             );
         let usage_collector =
@@ -1896,11 +1921,13 @@ async fn handle_codex_xai_native_responses_rewrite(
     // upstream).
     let compatible_bytes = match serde_json::from_slice::<Value>(&body_bytes) {
         Ok(mut value) => {
-            if xai_native {
+            if restore_namespaces {
                 transform_codex_responses_namespace::restore_response_namespaces(
                     &mut value,
                     &restore_map,
                 );
+            }
+            if xai_sanitize {
                 transform_codex_responses_xai_sanitize::normalize_xai_function_call_integer_arguments(
                     &mut value,
                 );
@@ -1986,8 +2013,8 @@ async fn handle_codex_xai_native_responses_rewrite(
         })
 }
 
-fn should_use_native_responses_compat(xai_native: bool, add_annotations: bool) -> bool {
-    xai_native || add_annotations
+fn should_use_native_responses_compat(native_compat: bool, add_annotations: bool) -> bool {
+    native_compat || add_annotations
 }
 
 async fn handle_codex_chat_to_responses_transform(
@@ -6212,8 +6239,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             restore_map,
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6272,8 +6302,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6325,8 +6358,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6356,8 +6392,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6484,7 +6523,7 @@ mod copilot_grok_responses_tests {
         assert_eq!(events[0]["part"]["annotations"], json!([]));
         assert_eq!(events[2]["part"]["annotations"], json!([]));
         // Late arguments repair reorders the late delta before done and populates arguments,
-        // while keeping whole floats untouched because xai_native is false.
+        // while keeping whole floats untouched because the xAI sanitize gate is off.
         assert_eq!(events[4]["type"], "response.function_call_arguments.delta");
         assert_eq!(events[4]["delta"], "{\"count\":2.0}");
         assert_eq!(events[5]["type"], "response.function_call_arguments.done");

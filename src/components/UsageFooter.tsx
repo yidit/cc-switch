@@ -58,6 +58,7 @@ export function toQuotaTier(data: UsageData): QuotaTier {
         name: data.planName || "",
         utilization,
         resetsAt: parseResetTime(parsed.resetsAt),
+        paceWindow: data.paceWindow,
         usedValueUsd: parsed.usedValueUsd ?? null,
         maxValueUsd: parsed.maxValueUsd ?? null,
         planLabel: parsed.planLabel ?? null,
@@ -70,6 +71,7 @@ export function toQuotaTier(data: UsageData): QuotaTier {
     name: data.planName || "",
     utilization,
     resetsAt: parseResetTime(extra),
+    paceWindow: data.paceWindow,
   };
 }
 
@@ -208,7 +210,11 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
         queriedAt={lastQueriedAt}
         loading={loading}
         onRefresh={refresh}
-        breakdown={tierBreakdown(t, tiers, display) ?? undefined}
+        breakdown={
+          tierBreakdown(t, tiers, display, {
+            queriedAt: lastQueriedAt,
+          }) ?? undefined
+        }
       />
     ) : (
       <QuotaBars
