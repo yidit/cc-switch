@@ -6,6 +6,16 @@ interface UsageSummaryLabels {
   used: string;
 }
 
+/**
+ * 一条脚本用量是不是「百分比档」：单位是 %，且总额是 100（没给总额时按 100 算）。
+ *
+ * 返回百分比档的脚本（Coding Plan 的 token_plan，以及照它写法的通用模板）按档位
+ * 渲染成「5 小时 剩余 82%」这样的多行；返回余额（USD、CNY…）的脚本仍走余额样式。
+ */
+export function isPercentTier(data: UsageData): boolean {
+  return data.unit === "%" && (data.total === undefined || data.total === 100);
+}
+
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? value.toString() : value.toFixed(2);
 }

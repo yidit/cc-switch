@@ -60,6 +60,7 @@ mod proxy;
 mod qoder_accounts;
 pub mod qoder_config;
 pub mod qoder_models;
+pub mod redact;
 mod services;
 mod session_manager;
 mod settings;
@@ -481,6 +482,14 @@ pub fn run() {
 
     // 设置 panic hook，在应用崩溃时记录日志到 <app_config_dir>/crash.log（默认 ~/.cc-switch/crash.log）
     panic_hook::setup_panic_hook();
+
+    // 脱敏规则首次使用要编译两百多条正则，本地模型首次推理要加载约 60 MB。
+    // 设置里已经开启时提前在后台预热，避免应用重启后的第一个代理请求承担这部分
+    // 耗时；反过来，模型关闭时 prepare 也会把已加载的实例释放掉。
+    let redact_config = crate::settings::redact_config_with_salt();
+    if redact_config.enabled {
+        std::thread::spawn(move || crate::redact::prepare(&redact_config));
+    }
 
     let mut builder = tauri::Builder::default();
 
@@ -1649,11 +1658,13 @@ pub fn run() {
             commands::set_rectifier_config,
             commands::get_optimizer_config,
             commands::set_optimizer_config,
-            commands::get_privacy_filter_config,
-            commands::set_privacy_filter_config,
             commands::get_log_config,
             commands::set_log_config,
             commands::restart_app,
+            commands::preview_redaction,
+            commands::redact_model_status,
+            commands::download_redact_model,
+            commands::delete_redact_model,
             commands::is_portable_mode,
             commands::copy_text_to_clipboard,
             commands::list_installed_plugins,

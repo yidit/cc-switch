@@ -55,6 +55,21 @@ fn merge_settings_for_save(
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     // 轻量模式状态只由进入 / 退出轻量模式时写，前端缓存里的值总是旧的。
     incoming.lightweight_mode = existing.lightweight_mode;
+    // 脱敏配置：前端未提供时保留现有值；`Some` 表示用户显式保存（包括关闭）。
+    if incoming.redact.is_none() {
+        incoming.redact = existing.redact.clone();
+    }
+    if let Some(redact) = incoming.redact.as_mut() {
+        // 占位符盐值由后端维护：沿用已保存的盐值，没有时生成一个，随本次保存写入设置。
+        // 盐值只影响占位符后缀，不参与加密，前端无需处理。
+        if redact.salt.is_none() {
+            redact.salt = existing
+                .redact
+                .as_ref()
+                .and_then(|current| current.salt.clone())
+                .or_else(|| Some(uuid::Uuid::new_v4().simple().to_string()));
+        }
+    }
     incoming
 }
 
@@ -123,6 +138,10 @@ pub async fn save_settings(
         != existing.visible_apps.clone().unwrap_or_default();
     let without_login_changed =
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
+    // 脱敏规则首次使用要编译正则，本地模型首次推理要加载约 60 MB。保存后按
+    // 新配置在后台预热；模型关闭（或类型全部关上）时顺带释放已加载的实例。
+    // `merged` 随后会被移动，这里先取一份配置。
+    let redact_config = merged.redact.clone().unwrap_or_default();
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
     let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
@@ -166,6 +185,9 @@ pub async fn save_settings(
     if workbuddy_edition_changed || workbuddy_dir_changed {
         reproject_workbuddy_edition(state.inner());
     }
+
+    // 配置落盘后再预热脱敏规则，避免失败回滚时白编译一遍。
+    std::thread::spawn(move || crate::redact::prepare(&redact_config));
 
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。
     if tray_style_changed {
@@ -647,26 +669,6 @@ pub async fn set_optimizer_config(
     config: crate::proxy::types::OptimizerConfig,
 ) -> Result<bool, String> {
     state.db.set_optimizer_config(&config)?;
-    Ok(true)
-}
-
-#[tauri::command]
-pub async fn get_privacy_filter_config(
-    state: tauri::State<'_, crate::AppState>,
-) -> Result<crate::proxy::types::PrivacyFilterConfig, AppError> {
-    state.db.get_privacy_filter_config()
-}
-
-#[tauri::command]
-pub async fn set_privacy_filter_config(
-    state: tauri::State<'_, crate::AppState>,
-    config: crate::proxy::types::PrivacyFilterConfig,
-) -> Result<bool, String> {
-    state.db.set_privacy_filter_config(&config)?;
-    if config.enabled {
-        // 规则编译有一次性耗时，开关打开时在后台预热，不压到第一个请求上
-        std::thread::spawn(crate::proxy::privacy_filter::warm_up);
-    }
     Ok(true)
 }
 

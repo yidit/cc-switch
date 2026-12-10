@@ -30,6 +30,7 @@ import { useQuotaPlan } from "@/lib/query/accountPlans";
 import type { CopilotQuota } from "@/lib/query/copilot";
 import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
 import { PROVIDER_TYPES, TEMPLATE_TYPES } from "@/config/constants";
+import { isPercentTier } from "@/utils/usageDisplay";
 import {
   extractCodexExperimentalBearerToken,
   extractProviderBaseUrl,
@@ -421,13 +422,15 @@ export function ProviderCard({
 
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
-  // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
+  // 返回百分比档的脚本（Coding Plan、照此写法的通用模板）在卡片右侧直接按档列出，
+  // 不折叠成「N 个套餐」；其余多套餐脚本（余额类）保持展开查看。
   const hasMultiplePlans =
     scriptUsageActive &&
     !isTokenPlan &&
     usage?.success &&
     usage.data &&
-    usage.data.length > 1;
+    usage.data.length > 1 &&
+    !usage.data.every(isPercentTier);
 
   const [isExpanded, setIsExpanded] = useState(false);
   const expandLabel = isExpanded

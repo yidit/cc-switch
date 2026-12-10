@@ -9,10 +9,7 @@ use crate::proxy::{
     extract_session_id,
     forwarder::RequestForwarder,
     server::ProxyState,
-    types::{
-        AppProxyConfig, CopilotOptimizerConfig, OptimizerConfig, PrivacyFilterConfig,
-        RectifierConfig,
-    },
+    types::{AppProxyConfig, CopilotOptimizerConfig, OptimizerConfig, RectifierConfig},
     ProxyError,
 };
 use axum::http::HeaderMap;
@@ -74,10 +71,12 @@ pub struct RequestContext {
     pub optimizer_config: OptimizerConfig,
     /// Copilot 优化器配置
     pub copilot_optimizer_config: CopilotOptimizerConfig,
-    /// 隐私过滤器配置
-    pub privacy_filter_config: PrivacyFilterConfig,
     /// Stack 模型的请求（`mode::stack`）：直达 Stack 里的那一家，不读也不写任何路由状态。
     pub is_stack: bool,
+    /// 请求脱敏的占位符映射；响应写出前据此还原。未开启或未命中时为 `None`。
+    pub redaction: Option<std::sync::Arc<crate::redact::PlaceholderTable>>,
+    /// 脱敏前基于原文算好的会话指纹（用于 opencode 上游的稳定会话标识）。
+    pub conversation_fingerprint: Option<String>,
     /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
     /// `agy:<会话>:<步骤>`，和会话日志导入的 ID 一样，两边才不会各记一份。
     pub usage_request_id: Option<String>,
@@ -123,7 +122,6 @@ impl RequestContext {
             rectifier_config,
             optimizer_config,
             copilot_optimizer_config,
-            privacy_filter_config,
             (current_provider, queue),
             stack_mode,
         ) = state
@@ -139,7 +137,6 @@ impl RequestContext {
                     db.get_rectifier_config().unwrap_or_default(),
                     db.get_optimizer_config().unwrap_or_default(),
                     db.get_copilot_optimizer_config().unwrap_or_default(),
-                    db.get_privacy_filter_config().unwrap_or_default(),
                     providers,
                     stack_mode,
                 ))
@@ -257,8 +254,9 @@ impl RequestContext {
             rectifier_config,
             optimizer_config,
             copilot_optimizer_config,
-            privacy_filter_config,
             is_stack,
+            redaction: None,
+            conversation_fingerprint: None,
             usage_request_id: None,
         })
     }
@@ -331,8 +329,8 @@ impl RequestContext {
         )
         .stack_request(self.is_stack)
         .failover_chain(self.app_config.auto_failover_enabled)
+        .with_conversation_fingerprint(self.conversation_fingerprint.clone())
         .route_revision(self.route_revision)
-        .privacy_filter(self.privacy_filter_config.clone())
         .copilot_auto_sessions(state.copilot_auto_sessions.clone())
     }
 

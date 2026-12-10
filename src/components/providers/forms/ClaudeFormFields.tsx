@@ -64,6 +64,7 @@ import {
 } from "./ClaudeStackModelsField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { InputIncludesCacheField } from "./InputIncludesCacheField";
 import {
   ClaudeReasoningEffortField,
   type ClaudeReasoningEffortChoice,
@@ -182,6 +183,9 @@ interface ClaudeFormFieldsProps {
   /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** 该供应商的 input_tokens 是否已包含缓存；不传 onInputTokensIncludeCacheChange 时不显示。 */
+  inputTokensIncludeCache?: boolean;
+  onInputTokensIncludeCacheChange?: (value: boolean) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -268,6 +272,8 @@ export function ClaudeFormFields({
   onCustomUserAgentChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  inputTokensIncludeCache,
+  onInputTokensIncludeCacheChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -294,6 +300,7 @@ export function ClaudeFormFields({
     isFullUrl ||
     customUserAgent ||
     billingMultiplier ||
+    inputTokensIncludeCache ||
     hasRequestOverrides
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(
@@ -314,6 +321,7 @@ export function ClaudeFormFields({
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
+      !!inputTokensIncludeCache ||
       hasRequestOverrides,
   );
 
@@ -1062,6 +1070,13 @@ export function ClaudeFormFields({
           id="claude-billing-multiplier"
           value={billingMultiplier}
           onChange={onBillingMultiplierChange}
+        />
+      )}
+      {onInputTokensIncludeCacheChange && (
+        <InputIncludesCacheField
+          id="claude-input-includes-cache"
+          value={inputTokensIncludeCache}
+          onChange={onInputTokensIncludeCacheChange}
         />
       )}
       <CustomUserAgentField

@@ -13,6 +13,7 @@ import {
 import type { QuotaTier } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { isPercentTier } from "@/utils/usageDisplay";
 import {
   balanceLine,
   expiredLine,
@@ -29,16 +30,34 @@ interface UsageFooterProps {
   inline?: boolean; // 是否内联显示（在按钮左侧）
 }
 
-/** UsageData → QuotaTier 转换（Token Plan 使用） */
-function toQuotaTier(data: UsageData): QuotaTier {
+/**
+ * 脚本的 `extra` 是不是一个可用的重置时间（ISO 8601）。
+ *
+ * Token Plan 约定把重置时间放 `extra`；通用模板常把 `extra` 写成一句说明文字。
+ * 不是时间时不能当 `resetsAt` 用：`Date.parse` 得到 NaN，倒计时算不出来，只能丢弃。
+ */
+function parseResetTime(value: string | undefined | null): string | null {
+  if (!value) return null;
+  return Number.isNaN(Date.parse(value)) ? null : value;
+}
+
+/** UsageData → QuotaTier 转换（Token Plan 与百分比档脚本共用） */
+export function toQuotaTier(data: UsageData): QuotaTier {
+  // 脚本可能只给 remaining（manual 里 remaining/used 都可选）。按档渲染时只认
+  // used，缺了就当成 0，会把「剩余 5%」显示成 100%，所以从 remaining 换算回来。
+  const utilization =
+    data.used ??
+    (typeof data.remaining === "number"
+      ? Math.max(0, 100 - data.remaining)
+      : 0);
   const extra = data.extra;
   if (extra && extra.startsWith("{")) {
     try {
       const parsed = JSON.parse(extra);
       return {
         name: data.planName || "",
-        utilization: data.used || 0,
-        resetsAt: parsed.resetsAt || null,
+        utilization,
+        resetsAt: parseResetTime(parsed.resetsAt),
         paceWindow: data.paceWindow,
         usedValueUsd: parsed.usedValueUsd ?? null,
         maxValueUsd: parsed.maxValueUsd ?? null,
@@ -50,8 +69,8 @@ function toQuotaTier(data: UsageData): QuotaTier {
   }
   return {
     name: data.planName || "",
-    utilization: data.used || 0,
-    resetsAt: extra || null,
+    utilization,
+    resetsAt: parseResetTime(extra),
     paceWindow: data.paceWindow,
   };
 }
@@ -107,8 +126,6 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
 }) => {
   const { t } = useTranslation();
   const display = useQuotaDisplay();
-  const isTokenPlan =
-    provider.meta?.usage_script?.templateType === "token_plan";
 
   // 按用户配置自动查询，未启用的供应商也可能在其他客户端产生用量。
   const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
@@ -166,8 +183,9 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   if (usageDataList.length === 0) return null;
 
   // Token Plan：按档写剩余（或已用）百分比。智谱按量账户没有套餐时后端回落成
-  // 账户余额（单位是币种不是 %），走下面的余额样式。
-  if (isTokenPlan && usageDataList.every((d) => d.unit === "%")) {
+  // 账户余额（单位是币种不是 %），走下面的余额样式。照 Token Plan 写法返回百分比档的
+  // 通用模板（每档 unit 为 %、total 为 100）也按档位渲染，卡片上即为多行窗口。
+  if (usageDataList.every(isPercentTier)) {
     const tiers = usageDataList.map((d) => toQuotaTier(d));
     const planLabel = tiers[0]?.planLabel;
     const visibleTiers = inline ? collapseInlineGroups(tiers) : tiers;

@@ -110,6 +110,8 @@ jobs:
               - "src-tauri/src/macos_tray_window.rs"
               - "src-tauri/src/mode/operation.rs"
               - "src-tauri/src/omp_config.rs"
+              # fork 的脱敏模块：本地模型与运行时按平台分支，改动时同样跑 macOS 全量。
+              - "src-tauri/src/redact/**"
               - "src-tauri/src/services/*_account/**"
               - "src-tauri/src/services/*_account.rs"
               - "src-tauri/src/services/provider/mod.rs"

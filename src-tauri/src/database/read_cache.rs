@@ -129,7 +129,6 @@ impl Database {
 mod tests {
     use super::*;
     use crate::app_config::AppType;
-    use crate::proxy::types::PrivacyFilterConfig;
     use std::sync::{mpsc, Arc};
     use std::time::Duration;
 
@@ -215,7 +214,7 @@ mod tests {
             worker_db.get_rectifier_config().unwrap();
             worker_db.get_optimizer_config().unwrap();
             worker_db.get_copilot_optimizer_config().unwrap();
-            worker_db.get_privacy_filter_config().unwrap();
+            worker_db.get_setting("privacy_filter_config").unwrap();
             worker_db
                 .cached_model_pricing("unknown-test-model")
                 .unwrap();
@@ -259,22 +258,28 @@ mod tests {
             db.get_pricing_model_source(&AppType::Claude).await.unwrap(),
             "request"
         );
-        assert!(!db.get_privacy_filter_config().unwrap().enabled);
-        db.set_privacy_filter_config(&PrivacyFilterConfig {
-            enabled: true,
-            filter_tool_results: true,
-        })
+        assert_eq!(db.get_setting("privacy_filter_config").unwrap(), None);
+        db.set_setting(
+            "privacy_filter_config",
+            r#"{"enabled":true,"filterToolResults":true}"#,
+        )
         .unwrap();
-        assert!(db.get_privacy_filter_config().unwrap().enabled);
+        assert_eq!(
+            db.get_setting("privacy_filter_config").unwrap().as_deref(),
+            Some(r#"{"enabled":true,"filterToolResults":true}"#)
+        );
         // Reuse a prepared DELETE: invalidation must happen when it executes,
         // not just when SQLite first authorizes/prepares the statement.
         for _ in 0..2 {
-            db.set_privacy_filter_config(&PrivacyFilterConfig {
-                enabled: true,
-                filter_tool_results: true,
-            })
+            db.set_setting(
+                "privacy_filter_config",
+                r#"{"enabled":true,"filterToolResults":true}"#,
+            )
             .unwrap();
-            assert!(db.get_privacy_filter_config().unwrap().enabled);
+            assert_eq!(
+                db.get_setting("privacy_filter_config").unwrap().as_deref(),
+                Some(r#"{"enabled":true,"filterToolResults":true}"#)
+            );
             db.conn
                 .lock()
                 .unwrap()
@@ -282,7 +287,7 @@ mod tests {
                 .unwrap()
                 .execute([])
                 .unwrap();
-            assert!(!db.get_privacy_filter_config().unwrap().enabled);
+            assert_eq!(db.get_setting("privacy_filter_config").unwrap(), None);
         }
 
         assert!(db.cached_model_pricing("cache-fixture").unwrap().is_none());

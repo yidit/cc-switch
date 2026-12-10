@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatUsageDataSummary } from "@/utils/usageDisplay";
+import { formatUsageDataSummary, isPercentTier } from "@/utils/usageDisplay";
 
 const labels = {
   invalid: "Invalid",
@@ -45,5 +45,23 @@ describe("formatUsageDataSummary", () => {
         labels,
       ),
     ).toBe("Unauthorized");
+  });
+});
+
+describe("isPercentTier", () => {
+  it("accepts percent tiers whose total is 100 or omitted", () => {
+    expect(
+      isPercentTier({ planName: "5h", used: 20, total: 100, unit: "%" }),
+    ).toBe(true);
+    expect(isPercentTier({ planName: "5h", used: 20, unit: "%" })).toBe(true);
+  });
+
+  it("rejects balances and percent values of another total", () => {
+    expect(isPercentTier({ planName: "余额", remaining: 7, unit: "USD" })).toBe(
+      false,
+    );
+    expect(
+      isPercentTier({ planName: "套餐", used: 20, total: 50, unit: "%" }),
+    ).toBe(false);
   });
 });

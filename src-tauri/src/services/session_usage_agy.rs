@@ -1316,6 +1316,8 @@ mod tests {
                     None,
                     None,
                     true,
+                    // agy 的代理行按 app 默认口径（含缓存）
+                    true,
                 )
                 .unwrap()
         };
