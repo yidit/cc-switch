@@ -7,6 +7,7 @@ import type {
 } from "@/types";
 import type { AppId } from "./types";
 import type { QoderEdition } from "@/config/qoder";
+import type { WorkBuddyEdition } from "@/config/workbuddy";
 
 export interface ConfigTransferResult {
   success: boolean;
@@ -90,10 +91,12 @@ export const settingsApi = {
   async getConfigDir(
     appId: AppId,
     qoderEdition?: QoderEdition,
+    workbuddyEdition?: WorkBuddyEdition,
   ): Promise<string> {
     return await invoke("get_config_dir", {
       app: appId,
       ...(qoderEdition === undefined ? {} : { qoderEdition }),
+      ...(workbuddyEdition === undefined ? {} : { workbuddyEdition }),
     });
   },
 
