@@ -539,7 +539,10 @@ export function PrivacySection({ settings, onAutoSave }: PrivacySectionProps) {
                     commitRule(index, { kind: value as RedactKind })
                   }
                 >
-                  <SelectTrigger className="w-[130px]">
+                  <SelectTrigger
+                    className="w-[130px]"
+                    aria-label={t("settings.privacy.kindsTitle")}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -557,7 +560,10 @@ export function PrivacySection({ settings, onAutoSave }: PrivacySectionProps) {
                     commitRule(index, { action: value as RedactAction })
                   }
                 >
-                  <SelectTrigger className="w-[150px]">
+                  <SelectTrigger
+                    className="w-[150px]"
+                    aria-label={t("settings.privacy.actionPlaceholder")}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
