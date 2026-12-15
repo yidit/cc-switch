@@ -725,6 +725,39 @@ fn responses_request_maps_input_file_content_parts() {
 }
 
 #[test]
+fn responses_request_maps_codex_audio_url_to_chat_input_audio() {
+    // Codex sends audio attachments in the Responses shape: a flat
+    // `audio_url` data URL. Chat wants bare base64 plus a format.
+    let input = json!({
+        "model": "mimo-v2.6-pro",
+        "input": [{
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Transcribe this."},
+                {"type": "input_audio", "audio_url": "data:audio/wav;base64,UklGRg=="},
+                {"type": "input_audio", "audio_url": "data:audio/mpeg;base64,SUQz"},
+                {"type": "input_audio", "audio_url": "https://example.com/a.wav"},
+                {"type": "input_audio", "file_id": "file_audio"}
+            ]
+        }]
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    let content = result["messages"][0]["content"].as_array().unwrap();
+
+    assert_eq!(content.len(), 3, "remote URL and file_id have no Chat form");
+    assert_eq!(content[1]["type"], "input_audio");
+    assert_eq!(
+        content[1]["input_audio"],
+        json!({"data": "UklGRg==", "format": "wav"})
+    );
+    assert_eq!(
+        content[2]["input_audio"],
+        json!({"data": "SUQz", "format": "mp3"})
+    );
+}
+
+#[test]
 fn responses_request_does_not_emit_chat_file_for_url_only_input_file() {
     let input = json!({
         "model": "gpt-5.4",
@@ -3368,6 +3401,33 @@ fn responses_request_to_chat_extracts_tool_files_and_audio() {
 }
 
 #[test]
+fn responses_request_to_chat_extracts_tool_audio_url() {
+    let result = convert_test_input(vec![
+        test_function_call("call_audio"),
+        test_function_output(
+            "call_audio",
+            json!({
+                "content": [{
+                    "type": "input_audio",
+                    "audio_url": "data:audio/wav;base64,AUDIO_SENTINEL"
+                }]
+            }),
+        ),
+    ]);
+    let messages = result_messages(&result);
+
+    assert_eq!(message_roles(&result), vec!["assistant", "tool", "user"]);
+    assert!(!messages[1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("AUDIO_SENTINEL"));
+    assert_eq!(
+        messages[2]["content"][1]["input_audio"],
+        json!({"data": "AUDIO_SENTINEL", "format": "wav"})
+    );
+}
+
+#[test]
 fn responses_request_to_chat_extracts_custom_and_tool_search_output_media() {
     let cases = [
         (
@@ -5698,4 +5758,41 @@ fn filtered_reasoning_preserves_content_filter_in_json() {
         chat_completion_to_response_with_context(chat, &CodexToolContext::default()).unwrap();
     assert_eq!(response["status"], "incomplete");
     assert_eq!(response["incomplete_details"]["reason"], "content_filter");
+}
+
+#[test]
+fn nested_input_declared_tool_shapes_do_not_inject_tools() {
+    // Only direct `input[]` items declare tools; a structured value that
+    // merely contains the carrier shape (e.g. message metadata or a
+    // parsed tool output) must not inject tools — #6159's direct-item
+    // scan, tightened per the #7454 review.
+    let input = json!({
+        "model": "m",
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "hi"}],
+                "metadata": {
+                    "results": [{
+                        "type": "tool_search_output",
+                        "tools": [{
+                            "type": "function",
+                            "name": "smuggled",
+                            "parameters": {"type": "object"}
+                        }]
+                    }]
+                }
+            }
+        ]
+    });
+
+    let result = responses_to_chat_completions_with_reasoning(input, None, true).unwrap();
+    assert!(
+        result
+            .get("tools")
+            .is_none_or(|v| v.as_array().is_some_and(|a| a.is_empty())),
+        "a nested carrier shape must not inject tools: {}",
+        result.get("tools").cloned().unwrap_or(json!(null))
+    );
 }

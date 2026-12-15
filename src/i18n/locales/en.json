@@ -187,7 +187,7 @@
     "officialModelsOutdated": "Codex on this computer is too old to get the full official model list: update Codex (including the CLI) to the latest version",
     "officialModelsReason": {
       "noLogin": "Official list: Codex has no usable ChatGPT login. Sign in to Codex with a ChatGPT account",
-      "loginStale": "Official list: the Codex login hasn't been refreshed for over 8 days. Use Codex once and it refreshes automatically",
+      "loginStale": "Official list: the Codex login has expired. Use Codex once and it refreshes automatically",
       "loginIncomplete": "Official list: the Codex login is incomplete (missing the workspace or user ID). Sign in to Codex again",
       "noVersion": "Official list: can't read the Codex version on this computer. It will retry after you start a conversation in Codex",
       "fetchFailed": "Official list: fetching it failed; retrying every 15 minutes (see the log for details)",
@@ -1960,7 +1960,7 @@
       "a6api": "A6API is a token aggregation platform with a built-in real-time price leaderboard that automatically picks the lowest price on the market. Smooth and stable, simple to operate, and no more tedious price comparisons. Register now to claim free trial credits!",
       "apione": "APIONE gives you one-click access to Claude, GPT, Gemini, and other leading AI models for cost-effective AI coding. Its web app works out of the box for AI chat, image generation, and video generation. New users get $5 in trial credit on sign-up, and multiple discounted routes help lower your API costs.",
       "fastaitoken": "FastAIToken offers one-stop access to Claude, GPT, and DeepSeek at as low as 6% of list price, with corporate invoicing. Sign up via the CC Switch invite link to get $10 in credit.",
-      "sudocode": "SudoCode gives Claude Code and Codex one shared API endpoint, and its console breaks down each request's token usage and cost by model. Sign up, then join QQ group 1030742788 to claim a day pass worth CNY ¥10.",
+      "sudocode": "One SudoCode key works with both Claude Code and Codex. Sign up via this link to get CNY ¥10, team plans start at 10% off, and QQ group 1030742788 has more offers.",
       "packycode": "PackyCode is an official partner of CC Switch. Register using this link and enter \"cc-switch\" promo code during recharge to get 10% off",
       "apikeyfun": "APIKEY.FUN offers a special deal for CC Switch users. Register through the exclusive link to enjoy up to permanent 5% off top-ups.",
       "apinebula": "APINEBULA offers CC Switch users a special discount: register using the link and enter the \"ccswitch\" promo code during your first top-up to get 10% off.",
@@ -5414,6 +5414,7 @@
       "upToDate": "{{name}} is already up to date",
       "updateFailed": "Couldn't update {{name}}",
       "updateNeedsReinstall": "This plugin is in a folder used by older versions of Antigravity, so CC Switch can't update it. Uninstall it, then install it again from Discover to get the latest version.",
+      "updateUnsupportedSource": "This plugin wasn't installed from an Antigravity marketplace (for example, it came from a GitHub URL or a local folder, or was imported from another tool), so CC Switch can't check for or install updates. Update it from where you installed it, for example by running agy plugin install <original address> again in a terminal.",
       "refreshed": "Marketplaces refreshed",
       "refreshFailed": "Couldn't refresh marketplaces",
       "marketAdded": "Added marketplace {{source}}",
@@ -5526,6 +5527,7 @@
       "openDesktop": "Open Antigravity",
       "quotaNotCurrent": "Switch to this account to check its quota",
       "quotaRefreshNotCurrent": "agy can only check the quota of the account it's signed in with. This shows the last quota checked before you switched away. Switch to this account, then refresh.",
+      "quotaRefreshGatewayInUse": "Antigravity is currently using a third-party gateway, so the official quota can only be refreshed after switching back to the official card. Showing the last result.",
       "quotaRefreshDisabledHint": "Switch to this account to check its latest quota",
       "quotaNotFound": "agy was not found or the sign-in state changed. Try again."
     },
