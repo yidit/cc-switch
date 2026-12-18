@@ -106,16 +106,35 @@ pub struct RequestLog {
     /// 输入换成 fresh 值，`input_token_semantics` 照旧写 FRESH——这样既不影响
     /// 计价，也让已有的 SQL 归一、命中率、回填逻辑无需感知这个开关。
     pub input_includes_cache: bool,
+    /// Codex 加价档位（`fast` / `long_context`，逗号分隔），见 `codex_pricing::pricing_tier`
+    pub pricing_tier: Option<&'static str>,
 }
 
 /// 使用量记录器
 pub struct UsageLogger<'a> {
     db: &'a Database,
+    reasoning_effort: Option<&'a str>,
+    fast: bool,
 }
 
 impl<'a> UsageLogger<'a> {
     pub fn new(db: &'a Database) -> Self {
-        Self { db }
+        Self {
+            db,
+            reasoning_effort: None,
+            fast: false,
+        }
+    }
+
+    pub fn with_reasoning_effort(mut self, effort: Option<&'a str>) -> Self {
+        self.reasoning_effort = effort;
+        self
+    }
+
+    /// 请求按 Codex Fast 档计费（上游回报或客户端请求的 service_tier）
+    pub fn with_fast(mut self, fast: bool) -> Self {
+        self.fast = fast;
+        self
     }
 
     /// 记录成功的请求
@@ -213,8 +232,9 @@ impl<'a> UsageLogger<'a> {
                 input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
-                provider_type, is_streaming, cost_multiplier, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                provider_type, is_streaming, cost_multiplier, created_at, reasoning_effort,
+                pricing_tier
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
         );
         let affected_rows = conn
             .execute(
@@ -245,6 +265,8 @@ impl<'a> UsageLogger<'a> {
                     log.is_streaming as i64,
                     log.cost_multiplier,
                     created_at,
+                    self.reasoning_effort,
+                    log.pricing_tier,
                 ],
             )
             .map_err(|e| AppError::Database(format!("记录请求日志失败: {e}")))?;
@@ -331,6 +353,7 @@ impl<'a> UsageLogger<'a> {
             cost_multiplier: "1.0".to_string(),
             // 错误行没有 usage，口径不影响落库值
             input_includes_cache: false,
+            pricing_tier: None,
         };
 
         self.log_request(&log)
@@ -366,7 +389,7 @@ impl<'a> UsageLogger<'a> {
         }
     }
 
-    /// 计算并记录请求
+    /// 计算并记录请求。`multiplier` 是供应商的计费倍率，Codex Fast 加价在这里叠上。
     #[allow(clippy::too_many_arguments)]
     pub fn log_with_calculation(
         &self,
@@ -386,6 +409,18 @@ impl<'a> UsageLogger<'a> {
         is_streaming: bool,
         input_includes_cache: bool,
     ) -> Result<(), AppError> {
+        let multiplier = super::codex_pricing::proxy_multiplier(
+            &app_type,
+            &pricing_model,
+            self.fast,
+            multiplier,
+        );
+        let pricing_tier = super::codex_pricing::pricing_tier(
+            &app_type,
+            &pricing_model,
+            self.fast,
+            usage.input_tokens,
+        );
         let mut pricing = self.get_model_pricing(&pricing_model)?;
         if let Some(price) = pricing.as_mut() {
             super::codex_pricing::adjust_context(
@@ -431,6 +466,7 @@ impl<'a> UsageLogger<'a> {
             is_streaming,
             cost_multiplier: multiplier.normalize().to_string(),
             input_includes_cache,
+            pricing_tier,
         };
 
         self.log_request(&log)
@@ -591,7 +627,103 @@ mod tests {
             is_streaming: true,
             cost_multiplier: "1".to_string(),
             input_includes_cache: false,
+            pricing_tier: None,
         }
+    }
+
+    #[test]
+    fn codex_surcharges_are_labelled_and_stack_on_the_provider_multiplier() -> Result<(), AppError>
+    {
+        let db = Database::memory()?;
+        let log = |id: &str, fast: bool, input_tokens: u32| {
+            UsageLogger::new(&db).with_fast(fast).log_with_calculation(
+                id.to_string(),
+                "provider-1".into(),
+                Decimal::new(15, 1),
+                "codex".into(),
+                "gpt-6.3-astra".into(),
+                "gpt-6.3-astra".into(),
+                "gpt-6.3-astra".into(),
+                TokenUsage {
+                    input_tokens,
+                    output_tokens: 5,
+                    ..Default::default()
+                },
+                10,
+                None,
+                200,
+                None,
+                None,
+                false,
+                false,
+            )
+        };
+        log("standard", false, 10)?;
+        log("fast", true, 10)?;
+        log("both", true, 300_000)?;
+        log("long", false, 300_000)?;
+
+        for (id, multiplier, tier) in [
+            ("standard", "1.5", None),
+            ("fast", "3", Some("fast")),
+            ("both", "3", Some("fast,long_context")),
+            ("long", "1.5", Some("long_context")),
+        ] {
+            let detail = db.get_request_detail(id)?.expect("logged request");
+            assert_eq!(detail.cost_multiplier, multiplier, "{id}");
+            assert_eq!(detail.pricing_tier.as_deref(), tier, "{id}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_codex_session_rows_get_a_derived_tier() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        crate::database::lock_conn!(db.conn).execute_batch(
+            "INSERT INTO proxy_request_logs (request_id, provider_id, app_type, model,
+                input_tokens, input_token_semantics, cost_multiplier, latency_ms, status_code,
+                created_at, data_source)
+             VALUES
+                ('session-fast', '_codex_session', 'codex', 'gpt-6.3-astra', 10, 1, '2', 0, 200, 1, 'codex_session'),
+                ('session-long', '_codex_session', 'codex', 'gpt-6.3-astra', 300000, 1, '1', 0, 200, 2, 'codex_session'),
+                ('proxy-two', 'provider-1', 'codex', 'gpt-6.3-astra', 10, 1, '2', 0, 200, 3, 'proxy');",
+        )?;
+        for (id, tier) in [
+            ("session-fast", Some("fast")),
+            ("session-long", Some("long_context")),
+            // A routed ×2 may be the provider's own multiplier.
+            ("proxy-two", None),
+        ] {
+            let detail = db.get_request_detail(id)?.expect("stored request");
+            assert_eq!(detail.pricing_tier.as_deref(), tier, "{id}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_reasoning_effort_round_trips_through_usage_queries() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        UsageLogger::new(&db)
+            .with_reasoning_effort(Some("xhigh"))
+            .log_request(&request_log("with-effort", 10))?;
+        UsageLogger::new(&db).log_request(&request_log("without-effort", 20))?;
+
+        let logs =
+            db.get_request_logs(&crate::services::usage_stats::LogFilters::default(), 0, 20)?;
+        assert_eq!(logs.total, 2);
+        for log in logs.data {
+            let expected = (log.request_id == "with-effort").then_some("xhigh");
+            assert_eq!(log.reasoning_effort.as_deref(), expected);
+            let detail = db.get_request_detail(&log.request_id)?.unwrap();
+            assert_eq!(detail.reasoning_effort.as_deref(), expected);
+            let json = serde_json::to_value(&detail).unwrap();
+            assert_eq!(
+                json.get("reasoningEffort")
+                    .and_then(serde_json::Value::as_str),
+                expected
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -964,6 +1096,7 @@ mod tests {
             is_streaming: false,
             cost_multiplier: "1".to_string(),
             input_includes_cache: false,
+            pricing_tier: None,
         };
 
         logger.log_request(&log)?;

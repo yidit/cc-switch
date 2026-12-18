@@ -80,7 +80,7 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ["Tencent Token Plan Enterprise Lite", "auto", ["high"]],
     ["Tencent Token Plan Enterprise Lite (Intl)", "auto", ["none", "high"]],
     // LongCat 无档位可调：全站唯一 effort 证据=官方示例的 high
-    ["Longcat", "LongCat-2.0", ["high"]],
+    ["Longcat", "LongCat-2.5", ["high"]],
     // xAI Reasoning guide 模型级枚举；grok-4.5 不可关思考故无 none
     ["xAI (Grok)", "grok-4.5", ["low", "medium", "high", "xhigh"]],
     ["xAI (Grok) OAuth", "grok-4.5", ["low", "medium", "high", "xhigh"]],
@@ -222,21 +222,21 @@ describe("Codex preset pre-filled reasoning levels", () => {
     ["StepFun", "step-3.5-flash-2603", ["low", "high"]],
     ["StepFun en", "step-3.7-flash", ["low", "medium", "high"]],
     ["StepFun en", "step-3.5-flash-2603", ["low", "high"]],
-    // Kimi 开放平台（原生 Responses 直连，默认模型 kimi-k3）：k3 三档不声明
+    // Kimi 开放平台（原生 Responses 直连，默认模型 kimi-k3.1-pro）：三档不声明
     // default——native 模板默认 high ∈ 子集故后端保留 high（= 预设
     // config.toml 的 model_reasoning_effort），官方默认 max 只是 API 侧未显式
-    // 传 effort 时的行为；k2.7-code 始终思考且官方标注不支持 effort → 单档。
-    // 均关不掉思考无 none
+    // 传 effort 时的行为。均关不掉思考无 none
+    ["Kimi", "kimi-k3.1-pro", ["low", "high", "max"]],
+    ["Kimi", "kimi-k3.1-pro-highspeed", ["low", "high", "max"]],
     ["Kimi", "kimi-k3", ["low", "high", "max"]],
-    ["Kimi", "kimi-k2.7-code", ["high"]],
-    // Kimi Code 端点（原生 Responses 直连）：k3/k3-256k 官方 models.json 明写
+    // Kimi Code 端点（原生 Responses 直连）：k3.1-pro 两款官方 models.json 明写
     // default_reasoning_level "high"，与 native 模板回落值相同——照抄官方目录
     // 的显式声明（表单可见性优先，MiniMax/MiMo 先例）故仍有第四位期望；
     // 标准 kimi-for-coding 已升级到 K2.8 Preview；highspeed 保留原来的单档目录。
     ["Kimi For Coding", "kimi-for-coding", ["low", "high", "max"], "high"],
     ["Kimi For Coding", "kimi-for-coding-highspeed", ["high"]],
-    ["Kimi For Coding", "k3", ["low", "high", "max"], "high"],
-    ["Kimi For Coding", "k3-256k", ["low", "high", "max"], "high"],
+    ["Kimi For Coding", "k3.1-pro", ["low", "high", "max"], "high"],
+    ["Kimi For Coding", "k3.1-pro-highspeed", ["low", "high", "max"], "high"],
     // OpenCode Go（Zen 网关）：opencode 客户端 variants() 严格按各模型在
     // models.dev 的 reasoning_options 声明发 reasoning_effort（provider/
     // transform.ts）——GLM5.3 两款有 low/high/max，Kimi K3.1 Pro 仅 max。
