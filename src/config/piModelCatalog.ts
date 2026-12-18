@@ -216,13 +216,13 @@ export const piModelCatalog = {
       maxTokens: 32_768,
     },
   },
-  "longcat/longcat-2.0": {
+  "longcat/longcat-2.5": {
     capabilities: {
-      name: "LongCat 2.0",
+      name: "LongCat 2.5",
       reasoning: true,
-      input: ["text"],
-      contextWindow: 1_000_000,
-      maxTokens: 131_072,
+      input: ["text", "image"],
+      contextWindow: 1_048_576,
+      maxTokens: 262_144,
     },
   },
   "meta/llama-4-maverick": {

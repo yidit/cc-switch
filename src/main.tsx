@@ -22,6 +22,7 @@ import {
   reportFrontendError,
 } from "./lib/frontendLogger";
 import {
+  getLastPricingSyncSource,
   MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
   syncModelsDevPricingOnStartup,
 } from "./lib/modelsDevAutoSync";
@@ -171,9 +172,11 @@ async function bootstrap() {
       }
     })
     .catch((error) => {
-      // 离线或 models.dev 暂时不可用不应阻塞应用启动，但要说清楚是哪个请求失败了。
+      // 离线或数据源暂时不可用不应阻塞应用启动，但要说清楚是哪个请求失败了。
       reportFrontendError("models_dev_startup_sync", error);
-      notifyBackgroundTaskFailed("modelsDevSync", error);
+      notifyBackgroundTaskFailed("modelsDevSync", error, {
+        source: getLastPricingSyncSource(),
+      });
       void queryClient.invalidateQueries({
         queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
       });

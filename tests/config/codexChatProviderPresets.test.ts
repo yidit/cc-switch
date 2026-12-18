@@ -264,7 +264,7 @@ describe("Codex Chat provider presets", () => {
           },
         },
       ],
-      ["Longcat", { contextWindows: { "LongCat-2.0": 1048576 } }],
+      ["Longcat", { contextWindows: { "LongCat-2.5": 1048576 } }],
       [
         "MiniMax",
         {
@@ -355,7 +355,11 @@ describe("Codex Chat provider presets", () => {
         "Kimi",
         {
           baseUrl: "https://api.moonshot.cn/v1",
-          contextWindows: { "kimi-k3": 1048576, "kimi-k2.7-code": 262144 },
+          contextWindows: {
+            "kimi-k3.1-pro": 1048576,
+            "kimi-k3.1-pro-highspeed": 1048576,
+            "kimi-k3": 1048576,
+          },
         },
       ],
       [
@@ -365,8 +369,8 @@ describe("Codex Chat provider presets", () => {
           contextWindows: {
             "kimi-for-coding": 1048576,
             "kimi-for-coding-highspeed": 262144,
-            k3: 1048576,
-            "k3-256k": 262144,
+            "k3.1-pro": 1048576,
+            "k3.1-pro-highspeed": 1048576,
           },
         },
       ],
