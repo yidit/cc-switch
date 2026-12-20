@@ -77,16 +77,18 @@ export function TonedText({
 }
 
 /**
- * 额度列的几行排成一张表（档名 | 数值 | 后缀 | 徽标 | 倒计时）：整块靠右，档名左对齐、数值右对齐，
+ * 额度列的几行排成一张表（留白 | 档名 | 数值 | 后缀 | 徽标 | 倒计时）：整块靠右，档名左对齐、数值右对齐，
  * 「81%」和「100%」个位对齐；每行用 `contents` 把格子直接交给这张表，空格子也要渲染，列才不错位。
+ * 第一列是弹性留白：单档行留空，不拆分的行（合并行、用完、余额等）从这一列开始跨三列。它比单档文字宽时
+ * 只撑这一列，不会把档名和数值之间撑出空白，也不会挤到后缀列，右边缘仍和数值对齐。
  */
 const ROWS_GRID =
-  "relative grid max-w-full grid-cols-[minmax(0,max-content)_auto_auto_auto_auto] items-center text-start";
+  "relative grid max-w-full grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto] items-center text-start";
 
 /**
- * 一行的文字格：单档的百分比行以上色的数值（emphasis）为界拆成「档名 | 数值 | 后缀」三格（后缀如英文的 left）；
- * 合并行（「每周 75% · Fable 5%」）、没有数值的行（「已用完」）和余额、积分等其他行不拆，一格占满三列。
- * 窄了先截档名，数值留着。
+ * 一行的文字格：单档的百分比行以上色的数值（emphasis）为界拆成「留白 | 档名 | 数值 | 后缀」（后缀如英文的 left）；
+ * 合并行（「每周 75% · Fable 5%」）、没有数值的行（「已用完」）和余额、积分等其他行不拆，占住「留白 + 档名 + 数值」
+ * 三列并右对齐到数值列的右边缘，后缀列留空。窄了先截档名，数值留着。
  */
 function RowTextCells({
   row,
@@ -106,18 +108,22 @@ function RowTextCells({
       : -1;
   if (at < 0) {
     return (
-      <span className={cn("col-span-3 min-w-0 truncate", className)}>
-        {row.length === 1 ? (
-          <TonedText text={line.text} line={line} />
-        ) : (
-          row.map((part, index) => (
-            <span key={part.key}>
-              {index > 0 && " · "}
-              <TonedText text={mergedText(part)} line={part} />
-            </span>
-          ))
-        )}
-      </span>
+      <>
+        <span className={cn("col-span-3 min-w-0 truncate text-end", className)}>
+          {row.length === 1 ? (
+            <TonedText text={line.text} line={line} />
+          ) : (
+            row.map((part, index) => (
+              <span key={part.key}>
+                {index > 0 && " · "}
+                <TonedText text={mergedText(part)} line={part} />
+              </span>
+            ))
+          )}
+        </span>
+        {/* 后缀列留空占位，后面的徽标、倒计时才不会挤进这一列 */}
+        <span aria-hidden />
+      </>
     );
   }
   // 原句的空格留在格子里：格子首尾的空白排版时会折叠掉，间距由 ps-1 给；
@@ -126,6 +132,8 @@ function RowTextCells({
   const suffix = line.text.slice(at + line.emphasis!.length);
   return (
     <>
+      {/* 第一列弹性留白：只有不拆分的行撑它；全是单档行时宽度为 0 */}
+      <span aria-hidden />
       <span className={cn("min-w-0 truncate", className)}>{label}</span>
       <span
         className={cn("justify-self-end", label.trim() && "ps-1", className)}
@@ -622,8 +630,8 @@ function DropdownQuotaColumn({
           queriedAt={queriedAt}
           liveNow={liveNow}
           align="end"
-          // 和 ROWS_GRID 同一张表，多一列放 ⌄
-          className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto_auto_auto_auto_auto] items-center text-fg-2"
+          // 和 ROWS_GRID 同一张表，多一列放 ⌄（第一列同样是弹性留白）
+          className="grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto_auto] items-center text-fg-2"
         >
           {rows.map((row, rowIndex) => {
             const singlePace =

@@ -110,11 +110,12 @@ describe("Claude Fable subscription quota", () => {
       .querySelectorAll("[data-quota-row]");
     expect(lines[0]).toHaveTextContent("5 小时剩余 88%");
     expect(lines[1]).toHaveTextContent("每周 75% · Fable 5%");
-    // 单档行拆成「档名 | 数值 | 后缀」，数值一列右对齐；合并行不拆，占满三列
-    expect(lines[0].children[0]).toHaveTextContent("5 小时剩余");
-    expect(lines[0].children[1]).toHaveTextContent("88%");
-    expect(lines[0].children[1]).toHaveClass("justify-self-end");
-    expect(lines[1].children[0]).toHaveClass("col-span-3");
+    // 单档行拆成「留白 | 档名 | 数值 | 后缀」，数值一列右对齐；合并行不拆，占住前三列并右对齐
+    expect(lines[0].children[0]).toHaveAttribute("aria-hidden");
+    expect(lines[0].children[1]).toHaveTextContent("5 小时剩余");
+    expect(lines[0].children[2]).toHaveTextContent("88%");
+    expect(lines[0].children[2]).toHaveClass("justify-self-end");
+    expect(lines[1].children[0]).toHaveClass("col-span-3", "text-end");
     // 只有数值上色，档名跟着外层灰字
     expect(screen.getByText("75%")).toHaveClass("text-green-600");
     expect(screen.getByText("5%")).toHaveClass("text-orange-500");

@@ -292,3 +292,55 @@ describe("reset countdown on the card", () => {
     expect(refreshButton).toHaveClass("me-1", "pe-1");
   });
 });
+
+describe("quota row table layout", () => {
+  it("lets merged rows grow into the leading spacer instead of stretching the value column", () => {
+    const lines: QuotaLine[] = [
+      {
+        key: "five_hour",
+        tierName: "five_hour",
+        text: "5 小时剩余 97%",
+        short: "5 小时 97%",
+        emphasis: "97%",
+        tone: "normal",
+        left: 97,
+        window: 0,
+      },
+      {
+        key: "seven_day",
+        tierName: "seven_day",
+        text: "每周剩余 88%",
+        short: "每周 88%",
+        emphasis: "88%",
+        tone: "normal",
+        left: 88,
+        window: 1,
+      },
+      {
+        key: "monthly",
+        tierName: "monthly",
+        text: "每月剩余 72%",
+        short: "每月 72%",
+        emphasis: "72%",
+        tone: "normal",
+        left: 72,
+        window: 2,
+      },
+    ];
+    const { container } = render(<QuotaLines lines={lines} />);
+    const rows = container.querySelectorAll("[data-quota-row]");
+    expect(rows).toHaveLength(2);
+    // 第一列是弹性留白，合并行只撑这一列，档名和数值两列保持紧凑
+    expect(rows[0].parentElement).toHaveClass(
+      "grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]",
+    );
+    expect(rows[0].children[0]).toHaveAttribute("aria-hidden");
+    expect(rows[0].children[1]).toHaveTextContent("5 小时剩余");
+    expect(rows[0].children[2]).toHaveTextContent("97%");
+    expect(rows[0].children[2]).toHaveClass("justify-self-end");
+    // 合并行跨前三列并右对齐到数值列右边缘，后缀列留空占位
+    expect(rows[1].children[0]).toHaveClass("col-span-3", "text-end");
+    expect(rows[1].children[1]).toHaveAttribute("aria-hidden");
+    expect(rows[1]).toHaveTextContent("每周 88% · 每月 72%");
+  });
+});
