@@ -49,6 +49,32 @@ pub(crate) fn input_includes_cache(provider: &Provider, app_type: &str) -> bool 
         .unwrap_or(false)
 }
 
+/// 这个供应商的请求怎么计价。请求发出时取一份：之后改了、删了供应商，不影响已经发出的。
+#[derive(Debug, Clone, Copy)]
+pub struct BillingRates {
+    pub(crate) multiplier: rust_decimal::Decimal,
+    pub(crate) peak: Option<crate::proxy::usage::peak_pricing::Schedule>,
+}
+
+impl From<rust_decimal::Decimal> for BillingRates {
+    fn from(multiplier: rust_decimal::Decimal) -> Self {
+        Self {
+            multiplier,
+            peak: None,
+        }
+    }
+}
+
+pub(crate) fn billing_rates(provider: &Provider) -> BillingRates {
+    BillingRates {
+        multiplier: billing_multiplier(provider),
+        peak: crate::proxy::usage::peak_pricing::schedule_of(
+            &provider.settings_config,
+            provider.meta.as_ref().and_then(|meta| meta.peak_pricing),
+        ),
+    }
+}
+
 // SSOT 模式：不再写供应商副本文件
 
 /// 供应商结构体
@@ -658,6 +684,9 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub input_tokens_include_cache: Option<bool>,
+    /// DeepSeek 峰谷计价的开关；`None` = 没动过，按地址决定（`KNOWN_PROVIDERS`）
+    #[serde(rename = "peakPricing", skip_serializing_if = "Option::is_none")]
+    pub peak_pricing: Option<bool>,
     /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留
     #[serde(rename = "costMultiplier", skip_serializing_if = "Option::is_none")]
     pub cost_multiplier: Option<String>,

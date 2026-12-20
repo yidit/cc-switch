@@ -77,6 +77,7 @@ import {
 } from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { InputIncludesCacheField } from "./InputIncludesCacheField";
+import { PeakPricingField } from "./PeakPricingField";
 import {
   ClaudeReasoningEffortField,
   type ClaudeReasoningEffortChoice,
@@ -198,6 +199,9 @@ interface ClaudeFormFieldsProps {
   /** 该供应商的 input_tokens 是否已包含缓存；不传 onInputTokensIncludeCacheChange 时不显示。 */
   inputTokensIncludeCache?: boolean;
   onInputTokensIncludeCacheChange?: (value: boolean) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -295,6 +299,8 @@ export function ClaudeFormFields({
   onBillingMultiplierChange,
   inputTokensIncludeCache,
   onInputTokensIncludeCacheChange,
+  peakPricing,
+  onPeakPricingChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -327,6 +333,7 @@ export function ClaudeFormFields({
     customUserAgent ||
     billingMultiplier ||
     inputTokensIncludeCache ||
+    peakPricing !== undefined ||
     hasRequestOverrides
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(
@@ -348,6 +355,7 @@ export function ClaudeFormFields({
       !!customUserAgent ||
       !!billingMultiplier ||
       !!inputTokensIncludeCache ||
+      peakPricing !== undefined ||
       hasRequestOverrides,
   );
 
@@ -1097,9 +1105,17 @@ export function ClaudeFormFields({
       />
     );
 
-  // 这一组都只在路由、聚合模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 峰谷计价之后的几项只在路由、聚合模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
   const userAgentAndOverrides = (
     <>
+      {onPeakPricingChange && (
+        <PeakPricingField
+          id="claude-peak-pricing"
+          value={peakPricing}
+          baseUrl={baseUrl}
+          onChange={onPeakPricingChange}
+        />
+      )}
       <p className="text-xs leading-relaxed text-fg-2">
         {t("codexConfig.routeOnlySettingsHint", {
           defaultValue: "以下设置只在路由、聚合模式下生效。",

@@ -193,6 +193,8 @@ export interface ProviderMeta {
    * Anthropic 兼容中转若按「总量」口径上报，勾选后可避免缓存命中被重复计价。
    */
   inputTokensIncludeCache?: boolean;
+  /** DeepSeek 峰谷计价；不存 = 按地址决定（`PeakPricingField`） */
+  peakPricing?: boolean;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;
   // 是否在切换/同步到 live 时应用通用配置片段

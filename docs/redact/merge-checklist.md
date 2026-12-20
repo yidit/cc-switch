@@ -14,7 +14,8 @@
 `comm -23 <(git ls-tree -r --name-only <tag> | sort) <(git ls-tree -r --name-only feat/redact | sort)`
 的结果只能是被有意删除的文件：
 
-- 更新器（两个分支都删）：`src-tauri/src/app_update.rs`、`src/lib/updater.ts`、
+- 更新器（两个分支都删）：`src-tauri/src/app_update.rs`、
+  `src-tauri/src/linux_rpm_update.rs`（v4.0.59 新增，只被更新器调用）、`src/lib/updater.ts`、
   `src/contexts/UpdateContext.tsx`、`src/components/AutoUpdatePrompt.tsx`、
   `scripts/rewrite-updater-manifest.mjs`、`.github/actions/prepare-tauri-signing-key/action.yml`、
   `tests/components/AutoUpdatePrompt.test.tsx`、`tests/contexts/UpdateContext.autoUpdate.test.tsx`。
