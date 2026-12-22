@@ -126,38 +126,98 @@ export function agyWireProtocol(provider: Provider): "genai" | "openai" {
   return protocol === "openai" ? "openai" : "genai";
 }
 
+/** 代理能转发的 Pi 协议（同后端 `live::project::pi::SUPPORTED_APIS`）。 */
+const PI_SUPPORTED_APIS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+];
+
+/** Pi 卡的上游协议（同后端 `row_api`）：没写就是 Pi 的内置默认 `openai-completions`。 */
+export function piWireProtocol(provider: Provider): string {
+  const api = (provider.settingsConfig as { api?: unknown })?.api;
+  return typeof api === "string" && api.trim()
+    ? api.trim()
+    : "openai-completions";
+}
+
 /**
- * Antigravity 的故障转移队列只收和路由那家同协议的卡（同后端 `same_wire_protocol`）：
- * agy 一个网关只讲一种协议，代理不转格式。不知道路由那家时不拦。
+ * Pi 只能直连的卡（同后端 `live::project::pi::unrouted_reason`）：没填 Key（用的是 Pi 的
+ * 登录）、填了自定义请求头、只在模型上写了地址、协议代理转不了，或配置不完整。返回原因的
+ * 文案 key。
+ */
+function piDirectOnlyReason(app: AppId, provider: Provider): string | null {
+  if (app !== "pi" || isOfficialAccount(app, provider)) return null;
+  const node = provider.settingsConfig;
+  if (!node || typeof node !== "object" || Array.isArray(node)) {
+    return "providerCard.reason.piInvalid";
+  }
+  const object = node as Record<string, unknown>;
+  const apiKey = object.apiKey;
+  if (typeof apiKey !== "string") return "providerCard.reason.piNoKey";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(apiKey)) {
+    return "providerCard.reason.piInvalid";
+  }
+  const headers = object.headers;
+  if (
+    headers &&
+    typeof headers === "object" &&
+    !Array.isArray(headers) &&
+    Object.keys(headers).length > 0
+  ) {
+    return "providerCard.reason.piCustomHeaders";
+  }
+  if (!PI_SUPPORTED_APIS.includes(piWireProtocol(provider))) {
+    return "providerCard.reason.piUnsupportedApi";
+  }
+  const baseUrl = object.baseUrl;
+  if (typeof baseUrl !== "string") {
+    return "providerCard.reason.piModelBaseUrl";
+  }
+  try {
+    new URL(baseUrl.trim());
+  } catch {
+    return "providerCard.reason.piInvalid";
+  }
+  return null;
+}
+
+/**
+ * Antigravity、Pi 的故障转移队列只收和路由那家同协议的卡（同后端 `same_wire_protocol`）：
+ * 一个网关 / 一份请求体只按一种协议发出，代理不转格式。不知道路由那家时不拦。
  */
 function otherWireProtocol(
   app: AppId,
   route: Provider | undefined,
   provider: Provider,
 ): boolean {
-  return (
-    app === "agy" &&
-    route !== undefined &&
-    agyWireProtocol(route) !== agyWireProtocol(provider)
-  );
+  if (route === undefined) return false;
+  if (app === "agy")
+    return agyWireProtocol(route) !== agyWireProtocol(provider);
+  if (app === "pi") return piWireProtocol(route) !== piWireProtocol(provider);
+  return false;
 }
 
 /**
  * 走路由时不能用的卡：官方订阅（Codex 官方账号可以，靠客户端自己的登录），以及
- * Antigravity 只能直连的卡。
+ * Antigravity、Pi 只能直连的卡。
  */
 export function blockedFromRouting(app: AppId, provider: Provider): boolean {
   return (
     (isOfficialAccount(app, provider) &&
       !supportsOfficialProxyTakeover(app, provider)) ||
-    agyDirectOnlyReason(app, provider) !== null
+    agyDirectOnlyReason(app, provider) !== null ||
+    piDirectOnlyReason(app, provider) !== null
   );
 }
 
 /** [`blockedFromRouting`] 的卡为什么不能路由。 */
 function noRouteReason(app: AppId, provider: Provider, t: TFunction): string {
-  const agy = agyDirectOnlyReason(app, provider);
-  return agy ? t(agy) : t("providerCard.reason.noRoute");
+  const directOnly =
+    agyDirectOnlyReason(app, provider) ?? piDirectOnlyReason(app, provider);
+  return directOnly ? t(directOnly) : t("providerCard.reason.noRoute");
 }
 
 // ─── 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）──────────────
@@ -212,6 +272,23 @@ export interface SwitchModeInput {
   /** 需要路由的原因（悬停「需要路由」时的说明） */
   routingReason: (provider: Provider) => string;
   serviceRunning: boolean;
+  /**
+   * Pi 的直连视图：累加式的「已添加 / 可添加」。Pi 的 `models.json` 里每家供应商各用各的地址，
+   * 直连时就是 Pi 自己的启用状态，不按「当前那一家」画。不传时用切换式卡片。
+   */
+  additiveDirect?: {
+    isInConfig: (provider: Provider) => boolean;
+    /** 读不到 Pi 当前配置：一律不能改 */
+    stateUnavailable?: boolean;
+    /** 路由 / 聚合模式下路由那家（聚合里是默认那家）的 id */
+    routeId?: string | null;
+    activeMode?: AppMode;
+    stackMemberIds?: string[];
+    /** 写进 `models.json`（卡片的「启用」） */
+    enable: (provider: Provider) => void;
+    /** 只删 `models.json` 里的节点，卡片留着（卡片的「移除」） */
+    remove: (provider: Provider) => void;
+  };
   actions: {
     switchDirect: (provider: Provider) => void;
     needsRouteDialog: (provider: Provider) => void;
@@ -259,6 +336,32 @@ export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
   }));
 }
 
+/**
+ * Pi 直连视图借累加式卡片：供应商分区不变，动作换成 Pi 自己的启用 / 移除（`actions.add` 就是
+ * 写进 `models.json`，「移除」只删节点、卡片留着）。路由 / 聚合的卡上标出正在路由那家。
+ */
+function additiveInput(
+  input: SwitchModeInput,
+  direct: NonNullable<SwitchModeInput["additiveDirect"]>,
+): AdditiveInput {
+  return {
+    app: input.app,
+    t: input.t,
+    providers: input.providers,
+    isInConfig: direct.isInConfig,
+    piStateUnavailable: direct.stateUnavailable,
+    routeId: direct.routeId ?? input.routeId,
+    activeMode: direct.activeMode ?? input.active,
+    stackMemberIds: direct.stackMemberIds,
+    actions: {
+      add: direct.enable,
+      remove: direct.remove,
+      disableOmo: () => undefined,
+      setDefault: input.actions.stackSetDefault,
+    },
+  };
+}
+
 function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
   const {
     app,
@@ -274,6 +377,14 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     stackMembers,
     actions,
   } = input;
+  // Pi 的直连视图是累加式的：`models.json` 里每家供应商各用各的地址，直连时就是 Pi 自己的
+  // 启用状态（「已添加 / 可添加」「启用 / 移除」），不按切换式的「当前那一家」画。
+  if (view === "direct" && input.additiveDirect) {
+    return buildAdditiveSections({
+      ...additiveInput(input, input.additiveDirect),
+      extraAdded: 0,
+    });
+  }
   // 早期绑定托管账号的 Codex 官方卡没有 category，按身份认
   const official = (p: Provider) => isOfficialAccount(app, p);
 
@@ -681,11 +792,12 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
     .filter((p) => p.id !== defaultId && !memberIds.includes(p.id))
     .map((p) => {
       if (blockedFromRouting(app, p)) {
-        const agy = agyDirectOnlyReason(app, p);
+        const directOnly =
+          agyDirectOnlyReason(app, p) ?? piDirectOnlyReason(app, p);
         return blocked(
           p,
           t("providerCard.action.add"),
-          t(agy ?? "providerCard.reason.noStack"),
+          t(directOnly ?? "providerCard.reason.noStack"),
         );
       }
       if (otherWireProtocol(app, protocolRef, p)) {
@@ -742,7 +854,9 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
             ? "providerCard.section.stackDefaultHelpDesktop"
             : app === "agy"
               ? "providerCard.section.stackDefaultHelpAgy"
-              : "providerCard.section.stackDefaultHelp",
+              : app === "pi"
+                ? "providerCard.section.stackDefaultHelpPi"
+                : "providerCard.section.stackDefaultHelp",
         ),
       },
       emptyText: t("providerCard.section.stackNoDefault"),
@@ -781,6 +895,15 @@ export interface AdditiveInput {
   isHermesManaged?: (provider: Provider) => boolean;
   /** Pi / Oh My Pi：读不到当前配置时一律不能改 */
   piStateUnavailable?: boolean;
+  /**
+   * Pi：路由模式下的代理路由那家（聚合模式下是默认那家）。直连视图里标出来，正在路由 / 聚合时
+   * 这张卡不能移除（后端拒绝）。
+   */
+  routeId?: string | null;
+  /** Pi：现在生效的模式（`direct` 时卡上不标路由状态）。 */
+  activeMode?: AppMode;
+  /** Pi：聚合名单里的 id。正在聚合时这些卡不能直接移除，要先在聚合页移出名单。 */
+  stackMemberIds?: string[];
   /** Kimi：原生 default_model 别名所属的供应商。 */
   kimiCurrentId?: string | null;
   /** WorkBuddy 官方登录卡：已收录账号、当前登录、是否在运行 */
@@ -1215,6 +1338,17 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
     appHas(app, "piFamily") && input.piStateUnavailable
       ? t(`${app}.current.stateUnavailableHint`)
       : undefined;
+  // Pi 在代理模式下的路由那家 / 聚合成员：卡片照常「已添加 / 可添加」，但移除会被后端拒绝
+  // （它们还能在路由页、聚合页里换走或移出名单）。
+  const piRouteId = app === "pi" ? (input.routeId ?? null) : null;
+  const piRouting = app === "pi" && input.activeMode !== "direct";
+  const piStackIds = new Set(app === "pi" ? (input.stackMemberIds ?? []) : []);
+  const piRemoveReason = (id: string): string | undefined => {
+    if (app !== "pi" || !piRouting) return undefined;
+    if (piRouteId === id) return t("pi.removeHint.route");
+    if (piStackIds.has(id)) return t("pi.removeHint.stack");
+    return undefined;
+  };
 
   for (const p of providers) {
     const chips: CardChip[] = [];
@@ -1445,7 +1579,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
     const menuItems: CardMenuItem[] = [];
     let status: CardPresentation["status"];
     let isDefault = false;
-    let removeReason: string | undefined = piBlocked;
+    let removeReason: string | undefined = piBlocked ?? piRemoveReason(p.id);
 
     // OpenCode 的顶层 model 一直允许移走所指的那家，这里不改；OpenClaw 不能
     if (app === "openclaw" || app === "opencode") {
@@ -1489,6 +1623,19 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
       }
     }
 
+    // Pi：路由 / 聚合模式下路由那家（聚合里是默认那家）的模型就是客户端的默认选择，
+    // 蓝底标出来；其余已添加的卡照常直连。移除原因见 `piRemoveReason`。
+    if (app === "pi" && piRouting && p.id === piRouteId) {
+      status = {
+        label: t(
+          input.activeMode === "stack"
+            ? "providerCard.status.currentDefault"
+            : "providerCard.status.routing",
+        ),
+        dot: input.activeMode === "stack" ? "stack" : "route",
+      };
+    }
+
     buttons.push({
       key: "remove",
       label: t("providerCard.action.remove"),
@@ -1499,12 +1646,20 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
     added.push({
       provider: p,
       presentation: {
-        tone: isDefault ? "direct" : undefined,
+        tone:
+          app === "pi" && piRouting && p.id === piRouteId
+            ? input.activeMode === "stack"
+              ? "stack"
+              : "route"
+            : isDefault
+              ? "direct"
+              : undefined,
         status,
         chips,
         dim: managed,
         editDisabledReason: readOnlyReason,
-        deleteDisabledReason: readOnlyReason ?? piBlocked,
+        deleteDisabledReason:
+          readOnlyReason ?? piBlocked ?? piRemoveReason(p.id),
         buttons,
         menuItems: menuItems.length ? menuItems : undefined,
       },

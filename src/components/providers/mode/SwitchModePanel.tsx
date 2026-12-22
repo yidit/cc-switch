@@ -28,6 +28,7 @@ import {
   useSetAutoFailoverEnabled,
 } from "@/lib/query/failover";
 import { useModeActions } from "@/hooks/useModeActions";
+import { usePiCurrentState } from "@/lib/query/pi";
 import { getRoutingReason } from "@/utils/routingReason";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
@@ -304,9 +305,17 @@ export function SwitchModePanel({
     (sum, member) => sum + member.modelIds.length,
     0,
   );
+  // Pi 是累加式的：直连时没有「当前那一家」，页头显示 models.json 里启用了几家
+  const { data: piState } = usePiCurrentState(app === "pi");
+  const directValue =
+    app === "pi"
+      ? t("mode.status.piDirectCount", {
+          count: piState?.enabledProviderIds.length ?? 0,
+        })
+      : nameOf(directId);
   const status =
     active === "direct"
-      ? { lead: t("mode.status.directLead"), value: nameOf(directId) }
+      ? { lead: t("mode.status.directLead"), value: directValue }
       : active === "route"
         ? {
             lead: t("mode.status.routeLead"),

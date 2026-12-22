@@ -213,7 +213,7 @@ impl ProxyService {
     /// 各应用是否处于代理模式（读设备本地的模式状态，不读会随云同步的
     /// `proxy_config.enabled`）。
     pub async fn get_takeover_status(&self) -> Result<ProxyTakeoverStatus, String> {
-        let [claude, codex, gemini, grokbuild, claude_desktop, agy] =
+        let [claude, codex, gemini, grokbuild, claude_desktop, agy, pi] =
             crate::mode::current::proxy_flags([
                 AppType::Claude,
                 AppType::Codex,
@@ -221,6 +221,7 @@ impl ProxyService {
                 AppType::GrokBuild,
                 AppType::ClaudeDesktop,
                 AppType::Agy,
+                AppType::Pi,
             ]);
         Ok(ProxyTakeoverStatus {
             claude,
@@ -229,6 +230,7 @@ impl ProxyService {
             grokbuild,
             claude_desktop,
             agy,
+            pi,
         })
     }
 
@@ -335,6 +337,25 @@ impl ProxyService {
             AppType::Agy => Self::read_agy_live().is_some_and(|config| {
                 config.pointer("/gateway/apiKey").and_then(Value::as_str)
                     == Some(PROXY_TOKEN_PLACEHOLDER)
+            }),
+            // Pi 的接管态不改 `apiKey` 的占位符（写的是令牌），按 `baseUrl` 指向本地
+            // `/pi/p/<token>` 认。
+            AppType::Pi => Self::read_pi_live().is_some_and(|config| {
+                config
+                    .pointer("/providers")
+                    .and_then(Value::as_object)
+                    .is_some_and(|providers| {
+                        providers.values().any(|node| {
+                            node.get("baseUrl")
+                                .and_then(Value::as_str)
+                                .is_some_and(|base_url| {
+                                    base_url.contains(&format!(
+                                        "{}/p/",
+                                        crate::live::project::pi::PROXY_PREFIX
+                                    ))
+                                })
+                        })
+                    })
             }),
             _ => false,
         }
@@ -472,6 +493,13 @@ impl ProxyService {
     fn read_agy_live() -> Option<Value> {
         let text = std::fs::read_to_string(crate::agy_config::gateway_config_path()).ok()?;
         serde_json::from_str(&text).ok()
+    }
+
+    /// Pi 的 `models.json`（JSON5/JSONC）。读不到或解析不了时视为没有接管。
+    fn read_pi_live() -> Option<Value> {
+        let path = crate::pi_config::get_pi_models_path().ok()?;
+        let text = std::fs::read_to_string(path).ok()?;
+        json5::from_str(&text).ok()
     }
 
     fn read_grok_live(&self) -> Result<Value, String> {

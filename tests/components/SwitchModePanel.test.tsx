@@ -1257,3 +1257,57 @@ describe("SwitchModePanel — pause the Codex official login", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+// Pi 是第一个「累加式 + 路由模式」的应用：三档模式都在，直连视图是累加式卡片，
+// 页头在直连时显示 models.json 里启用了几家。
+describe("SwitchModePanel — Pi", () => {
+  const piProvider = (id: string, inConfig: boolean) => ({
+    ...provider(id),
+    settingsConfig: { baseUrl: `https://${id}.test`, apiKey: "sk" },
+    meta: inConfig ? { liveConfigManaged: true } : undefined,
+  });
+
+  function mockPiState(enabled: string[]) {
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_pi_current_state`, () =>
+        HttpResponse.json({
+          enabledProviderIds: enabled,
+          defaultProviderId: null,
+        }),
+      ),
+    );
+  }
+
+  it("offers all three modes and draws the direct view as additive", async () => {
+    mockMode("direct", "relay");
+    mockPiState(["relay"]);
+    renderPanel("pi", {
+      relay: piProvider("relay", true),
+      backup: piProvider("backup", false),
+    });
+
+    const tabs = await screen.findByRole("group", { name: "mode.tabsLabel" });
+    expect(
+      Array.from(tabs.querySelectorAll("button")).map((tab) => tab.textContent),
+    ).toEqual(["mode.names.direct", "mode.names.route", "mode.names.stack"]);
+    // 已添加的那家有「移除」，可添加的那家有「启用」
+    expect(await screen.findByTestId("remove-relay")).toBeInTheDocument();
+    expect(screen.getByTestId("enable-backup")).toBeInTheDocument();
+    expect(screen.queryByTestId("switch-backup")).not.toBeInTheDocument();
+  });
+
+  it("shows how many providers are enabled while direct", async () => {
+    mockMode("direct", "relay");
+    mockPiState(["relay", "backup"]);
+    renderPanel("pi", {
+      relay: piProvider("relay", true),
+      backup: piProvider("backup", true),
+    });
+
+    expect(
+      await screen.findByLabelText(
+        "mode.status.directLead mode.status.piDirectCount",
+      ),
+    ).toBeInTheDocument();
+  });
+});

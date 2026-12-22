@@ -28,6 +28,7 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+pub(crate) mod pi_direct;
 mod pi_family;
 pub(crate) mod qoder;
 mod usage;

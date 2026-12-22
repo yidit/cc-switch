@@ -58,9 +58,9 @@
   {
     "id": "pi",
     "additive": true,
-    "localProxy": false,
-    "routeMode": false,
-    "stack": false
+    "localProxy": true,
+    "routeMode": true,
+    "stack": true
   },
   {
     "id": "mcode",

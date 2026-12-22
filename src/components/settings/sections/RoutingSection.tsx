@@ -6,7 +6,7 @@ import { toast } from "@/lib/toast";
 import { ChevronRight, Loader2 } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import { proxyApi } from "@/lib/api/proxy";
-import { useProvidersQuery } from "@/lib/query";
+import { providersQueryOptions } from "@/lib/query";
 import {
   useGlobalProxyConfig,
   useProxyClientHost,
@@ -127,21 +127,18 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
       queryFn: () => proxyApi.getAppMode(app),
     })),
   });
-  const providerQueries = {
-    claude: useProvidersQuery("claude").data,
-    codex: useProvidersQuery("codex").data,
-    gemini: useProvidersQuery("gemini").data,
-    grokbuild: useProvidersQuery("grokbuild").data,
-    "claude-desktop": useProvidersQuery("claude-desktop").data,
-    agy: useProvidersQuery("agy").data,
-  };
+  // 「使用中」要显示路由那家的名字：按 `ROUTE_MODE_APP_IDS` 动态取，新增有路由模式的应用
+  // （比如 Pi）时不用再补一行
+  const providerQueries = useQueries({
+    queries: ROUTE_MODE_APP_IDS.map((app) => providersQueryOptions(app)),
+  });
 
   const usingApps = ROUTE_MODE_APP_IDS.flatMap((app, index) => {
     const view = modeQueries[index]?.data;
     if (!view || view.mode === "direct") return [];
     const routeName =
       (view.routeProviderId &&
-        providerQueries[app]?.providers[view.routeProviderId]?.name) ||
+        providerQueries[index]?.data?.providers[view.routeProviderId]?.name) ||
       "—";
     return [{ app, mode: view.mode as AppMode, routeName }];
   });

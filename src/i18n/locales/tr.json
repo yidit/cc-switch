@@ -1563,6 +1563,10 @@
       "templateDeletedUndo": "Silindi /{{slug}}; Pi artık bu komuta sahip değil",
       "templateDeletedSub": "Geri al, istemleri/{{slug}}.md dosyasını olduğu gibi geri yazar.",
       "templateRestored": "~/.pi/agent/prompts/{{slug}}.md geri yazdı"
+    },
+    "removeHint": {
+      "route": "Bu sağlayıcı yönlendirme hedefi olduğu için models.json'dan kaldırılamaz. Önce başka bir sağlayıcıya geçin veya yönlendirmeden çıkın.",
+      "stack": "Bu sağlayıcı birleştirme listesinde; önce 'Birleştirme' sekmesinde listeden çıkarın."
     }
   },
   "appSwitcher": {
@@ -4723,7 +4727,8 @@
       "routeLead": "Yönlendirme etkin",
       "byQueue": "sıraya göre",
       "stackLead": "Birleştirme etkin · varsayılan",
-      "stackValue": "{{name}} · {{count}} sağlayıcı daha, {{models}} model"
+      "stackValue": "{{name}} · {{count}} sağlayıcı daha, {{models}} model",
+      "piDirectCount": "{{count}} sağlayıcı etkin"
     },
     "activate": {
       "viewing": "“{{view}}”yi görüntülüyorsunuz. {{app}} şu anda {{active}}'de.",
@@ -4796,7 +4801,12 @@
       "routeAndUse": "Yönlendirmeyi başlatın ve kullanın",
       "agyStackNoteMembers": "{{names}} toplam {{count}} model ekler; bunlar Antigravity model seçicisinde ccs- ön ekiyle görünür.",
       "agyStackNoteOtherProtocol": "{{names}} varsayılandan farklı bir protokol kullandığı için modelleri yayımlanmaz; listede kalırlar.",
-      "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur. Toplama listesi korunur ve yeniden toplamaya geçtiğinizde geri gelirler. Bunlardan birini kullanıyorsanız normal bir model seçin."
+      "agyLeaveStackNote": "ccs- ile başlayan toplanmış modeller Antigravity model seçicisinden kaybolur. Toplama listesi korunur ve yeniden toplamaya geçtiğinizde geri gelirler. Bunlardan birini kullanıyorsanız normal bir model seçin.",
+      "piRouteNoteWrite": "{{file}} içinde yalnızca yönlendirilen sağlayıcının kaydı yeniden yazılır (adres ve anahtar); dosyadaki diğer sağlayıcılar doğrudan kalır. Pi'nin settings.json ve auth.json dosyalarına dokunulmaz.",
+      "piRouteNoteRestart": "Modeller models.json'dan gelir ve Pi bunu açılışta okur: değişikliğin geçerli olması için Pi'yi yeniden başlatın.",
+      "piStackNoteMembers": "{{names}} sağlayıcısının {{count}} modeli ccs-pi- önekiyle varsayılan sağlayıcının model listesinin sonuna eklenir. Yalnızca varsayılan sağlayıcıyla aynı protokolü kullanan sağlayıcılar birleştirilebilir.",
+      "piStackNoteOtherProtocol": "{{names}} varsayılan sağlayıcıdan farklı bir protokol kullandığı için modelleri şimdilik yayınlanmıyor.",
+      "piLeaveStackNote": "Birleştirmeden çıkınca ccs-pi- modelleri varsayılan sağlayıcının listesinden kaldırılır. Pi'de hâlâ biri seçiliyse normal bir model seçin."
     },
     "help": {
       "title": "Bağlantı modları nasıl farklılık gösterir?",
@@ -4857,7 +4867,12 @@
       "noFailoverProtocol": "Yönlendirilen sağlayıcıdan farklı bir protokol kullandığı için kuyruğa eklenemez: bir Antigravity ağ geçidi yalnızca tek bir protokol kullanır.",
       "otherProtocolSkipped": "Yönlendirilen sağlayıcıdan farklı bir protokol kullandığı için yedek sağlayıcıya geçişte atlanır: bir Antigravity ağ geçidi yalnızca tek bir protokol kullanır.",
       "noStackProtocol": "Varsayılan sağlayıcıdan farklı bir protokol kullandığı için toplamaya eklenemez: Bir Antigravity ağ geçidi yalnızca tek bir protokol konuşur.",
-      "stackProtocolUnpublished": "Varsayılan sağlayıcıdan farklı bir protokol kullandığı için modelleri şimdilik yayımlanmıyor. Varsayılan yeniden aynı protokolü kullanan bir sağlayıcı olduğunda geri gelirler."
+      "stackProtocolUnpublished": "Varsayılan sağlayıcıdan farklı bir protokol kullandığı için modelleri şimdilik yayımlanmıyor. Varsayılan yeniden aynı protokolü kullanan bir sağlayıcı olduğunda geri gelirler.",
+      "piNoKey": "API anahtarı olmayan kartlar (Pi oturumu kullanılır) yalnızca doğrudan bağlanabilir.",
+      "piCustomHeaders": "Özel istek başlıkları olan kartlar yalnızca doğrudan bağlanabilir: yönlendirme başlıkları aktarmaz.",
+      "piModelBaseUrl": "Sağlayıcı düzeyinde adresi olmayan (yalnızca model URL'leri olan) kartlar yalnızca doğrudan bağlanabilir.",
+      "piUnsupportedApi": "Bu API protokolü yönlendirme tarafından desteklenmiyor; kart yalnızca doğrudan bağlanabilir.",
+      "piInvalid": "Yapılandırma eksik olduğu için kart yalnızca doğrudan bağlanabilir."
     },
     "section": {
       "queue": "Sıra · önceliğe göre ({{count}})",
@@ -4876,7 +4891,8 @@
       "addedEmpty": "Henüz sağlayıcı eklenmedi.",
       "available": "Mevcut · {{count}}",
       "stackNoDefault": "Henüz varsayılan sağlayıcı yok. Birleştirme'ya geçerken birini seçersiniz.",
-      "stackDefaultHelpAgy": "Ön eki olmayan modeller ona gider; eklenen diğer sağlayıcılar Antigravity model seçicisinde ccs- ön ekiyle görünür ve yalnızca aynı protokolü kullananlar dahil edilir. Antigravity model listesini yalnızca başlangıçta okur; eklenen veya kaldırılan sağlayıcıları görmek için yeniden başlatın."
+      "stackDefaultHelpAgy": "Ön eki olmayan modeller ona gider; eklenen diğer sağlayıcılar Antigravity model seçicisinde ccs- ön ekiyle görünür ve yalnızca aynı protokolü kullananlar dahil edilir. Antigravity model listesini yalnızca başlangıçta okur; eklenen veya kaldırılan sağlayıcıları görmek için yeniden başlatın.",
+      "stackDefaultHelpPi": "ccs-pi- öneki olmayan istekler varsayılan sağlayıcıya gider; eklenen diğer sağlayıcıların modelleri ccs-pi- önekiyle onun model listesine eklenir."
     }
   },
   "routingSettings": {

@@ -110,8 +110,45 @@ pub struct Written {
     /// Grok Build `config.toml` 里 CC Switch 写的 `[model."<名称>"]` 表。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<String>,
+    /// Pi `models.json` 里被代理模式改写过的字段快照（见 [`PiOverlay`]）。退出代理时按它还原：
+    /// 当前值仍等于 `written` 才改回 `previous`，用户在外面改过的保留。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi: Option<PiOverlay>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Pi 代理模式写进 `models.json` 的快照。
+///
+/// 只记被改写的那几家供应商（路由模式下只有代理路由那一家）：文件里其余供应商保持直连。
+/// 退出代理时按记录还原，但只还原当前值仍是 CC Switch 写进去的那个字段——用户在外面改过的
+/// 值保留。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PiOverlay {
+    /// 供应商 key → 这次改写的字段。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub providers: BTreeMap<String, PiProviderOverlay>,
+}
+
+/// 一个 Pi 供应商节点里被改写的字段。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PiProviderOverlay {
+    /// 写进代理地址和 `apiKey` 里的令牌：代理据此认出请求来自这家。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+    /// 写进 `baseUrl` 的完整地址。
+    pub written_base_url: String,
+    /// 文件里原来的 `baseUrl`；原来没有这个键时为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_base_url: Option<String>,
+    /// 写进 `apiKey` 的值（就是令牌）。
+    pub written_api_key: String,
+    /// 文件里原来的 `apiKey`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_api_key: Option<String>,
+    /// 聚合模式下追加到这家模型表末尾的条目（原样记下，退出时按值删除）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub appended_models: Vec<Value>,
 }
 
 /// 代理模式的 Stack 模型：这些供应商的模型以带前缀的 id 发布给客户端，选中后请求直达那一家

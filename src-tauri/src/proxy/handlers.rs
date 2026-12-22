@@ -4233,7 +4233,7 @@ fn merge_tool_call_delta(
 // 使用量记录（保留用于 Claude 转换逻辑）
 // ============================================================================
 
-async fn log_forward_error(
+pub(super) async fn log_forward_error(
     state: &ProxyState,
     ctx: &RequestContext,
     is_streaming: bool,
@@ -4363,6 +4363,8 @@ async fn log_usage(
         log::warn!("[USG-001] 记录使用量失败: {e}");
     }
 }
+
+pub(crate) mod pi;
 
 #[cfg(test)]
 mod tests {

@@ -41,11 +41,15 @@ pub async fn start_proxy_server(
 #[tauri::command]
 pub async fn stop_proxy_server(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let takeover = state.proxy_service.get_takeover_status().await?;
+    // 任何应用还接着代理都不能停服务：停掉之后客户端会一直指着没人监听的地址。新增接管应用时
+    // 只改 `get_takeover_status`，这里跟着字段走。
     if takeover.claude
         || takeover.codex
         || takeover.gemini
         || takeover.grokbuild
         || takeover.claude_desktop
+        || takeover.agy
+        || takeover.pi
     {
         return Err(
             "仍有应用处于代理接管状态，请先在设置中关闭对应应用接管后再停止本地路由。".to_string(),

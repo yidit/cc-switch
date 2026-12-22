@@ -428,9 +428,9 @@ impl AppType {
             AppType::Pi => AppSpec {
                 id: "pi",
                 additive: true,
-                local_proxy: false,
-                route_mode: false,
-                stack: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
             },
             AppType::Mcode => AppSpec {
                 id: "mcode",

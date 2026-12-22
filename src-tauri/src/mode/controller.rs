@@ -38,7 +38,7 @@ use crate::proxy::loopback_probe;
 use crate::services::provider::codex_client_catalog;
 use crate::services::provider::codex_direct::{self, Owner};
 use crate::services::provider::codex_official_models;
-use crate::services::provider::{agy_direct, claude_direct, gemini_direct, grok_direct};
+use crate::services::provider::{agy_direct, claude_direct, gemini_direct, grok_direct, pi_direct};
 use crate::store::AppState;
 
 use super::contract;
@@ -566,6 +566,50 @@ async fn write_proxy(
             .map_err(err)?;
             unchanged
         }
+        AppType::Pi => {
+            // Pi 是累加式的：只把代理路由那一家改写到本地代理，其余供应商保持直连。聚合模式下
+            // 其余成员的模型追加到它的模型表末尾（Pi 的选择器只认 `models.json` 里的模型）。
+            // 换路由时旧路由那一家在同一次操作里还原。
+            //
+            // 原地址以数据库里的行为准：代理模式下文件里是写进去的代理地址，用户编辑路由那家
+            // 之后要靠这一行拿到新的真实地址。
+            let appended =
+                stack::pi_appended_models(&state.db, &stack, Some(&route.id)).map_err(err)?;
+            let previous = pi_direct::written_overlay(app)?;
+            let node = route.settings_config.clone();
+            let overlay = pi_direct::preview_overlay(
+                &route.id,
+                &proxy_url,
+                appended.clone(),
+                Some(&node),
+                &previous,
+            )
+            .map_err(err)?;
+            let contract = contract::pi(
+                &route.id,
+                &overlay,
+                node.get("models").unwrap_or(&serde_json::Value::Null),
+            );
+            let unchanged = !force && live_now.has_contract(&contract.key);
+            target.contract = Some(contract);
+            let pending = pending(target);
+            if unchanged {
+                commit_state(state, app, &pending)?;
+            } else {
+                pi_direct::apply_proxy(
+                    &state.db,
+                    op_name,
+                    &route.id,
+                    &proxy_url,
+                    appended,
+                    Some(&node),
+                    &previous,
+                    pending,
+                )
+                .map_err(err)?;
+            }
+            unchanged
+        }
         AppType::ClaudeDesktop => {
             let members = published_members(state, app, &stack, route)?;
             let profile = claude_desktop_config::route_profile(
@@ -718,6 +762,17 @@ fn write_direct(
                 pending_target,
             )
             .map_err(err)?;
+        }
+        AppType::Pi => {
+            // 直连模式下 `models.json` 里每家供应商各用各的地址：退出代理只把被改写的路由那一家
+            // 还原。写入记录为空、或客户端已经指着直连（从没接过代理）时什么都不写。
+            let previous = pi_direct::written_overlay(app)?;
+            if previous.providers.is_empty() {
+                commit_state(state, app, &pending_target)?;
+            } else {
+                pi_direct::restore_direct(&state.db, op_name, &previous, pending_target)
+                    .map_err(err)?;
+            }
         }
         AppType::ClaudeDesktop => {
             // 直连那家写不进去（模型映射卡、配置不全）也不能让 Desktop 一直指着路由：退回官方。
@@ -922,6 +977,7 @@ async fn enter_locked(
             )
         })?,
     };
+    reject_unroutable_route(app, &route)?;
     let next_stack = match stack_mode {
         Some(on) => {
             let current = settled_stack(app)?;
@@ -1214,6 +1270,7 @@ pub async fn switch_route_locked(
     if !mode.is_proxy() {
         return Err(format!("{} 不在代理模式", app.as_str()));
     }
+    reject_unroutable_route(app, target)?;
     let new_state = ModeState {
         proxy_route: Some(target.id.clone()),
         ..mode.clone()
@@ -1284,6 +1341,7 @@ pub(crate) async fn switch_route_for_failover_locked(
     let target =
         provider(state, app, provider_id)?.ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
     reject_unsupported_official(app, &target)?;
+    reject_unroutable_route(app, &target)?;
     if current::is_proxy(app) && settled_stack(app)?.enabled {
         return Err(
             "聚合模式不做故障转移，请先换回路由模式 (The Aggregation mode has no failover; switch back to the routing mode first)"
@@ -1304,6 +1362,7 @@ pub async fn set_route(
     let target =
         provider(state, app, provider_id)?.ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
     reject_unsupported_official(app, &target)?;
+    reject_unroutable_route(app, &target)?;
     let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let mode = current::mode_state(app);
     if mode.is_proxy() {
@@ -1417,6 +1476,17 @@ fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> 
             provider.name, provider.name
         ));
     }
+    if *app == AppType::Pi {
+        if let Some(reason) = crate::live::project::pi::unrouted_reason(provider) {
+            return Err(format!(
+                "「{}」只能直连（{}），不能加入聚合 (\"{}\" can only connect directly ({}), so it cannot join the aggregation)",
+                provider.name,
+                pi_unrouted_message(reason),
+                provider.name,
+                reason.code()
+            ));
+        }
+    }
     match app {
         AppType::Codex => codex_direct::check_stack_member(provider).map_err(err)?,
         // 映射表不完整的卡发布不出模型，做默认时写入也会失败
@@ -1427,6 +1497,36 @@ fn check_stack_member(app: &AppType, provider: &Provider) -> Result<(), String> 
         _ => {}
     }
     Ok(())
+}
+
+/// Pi 的这家不能当路由目标时拒绝（说明具体原因，和供应商卡片上的一致）。别的应用、能路由的
+/// 这家什么都不做。
+fn reject_unroutable_route(app: &AppType, provider: &Provider) -> Result<(), String> {
+    if *app != AppType::Pi {
+        return Ok(());
+    }
+    let Some(reason) = crate::live::project::pi::unrouted_reason(provider) else {
+        return Ok(());
+    };
+    Err(format!(
+        "「{}」只能直连（{}），不能当路由目标 (\"{}\" can only connect directly ({}), so it cannot be the route target)",
+        provider.name,
+        pi_unrouted_message(reason),
+        provider.name,
+        reason.code()
+    ))
+}
+
+/// Pi 供应商不能路由 / 不能加入聚合时给用户的说明（同前端卡片上的原因）。
+fn pi_unrouted_message(reason: crate::live::project::pi::Unrouted) -> &'static str {
+    use crate::live::project::pi::Unrouted;
+    match reason {
+        Unrouted::NoKey => "没有 API Key（用的是 Pi 的登录）",
+        Unrouted::CustomHeaders => "使用了自定义请求头",
+        Unrouted::ModelBaseUrl => "没有供应商级地址，只在模型上写了地址",
+        Unrouted::UnsupportedApi => "协议不在代理支持的范围内",
+        Unrouted::Invalid => "配置不完整",
+    }
 }
 
 /// Stack 模式下默认那家也在名单里（界面上是「已添加」）。官方账号只能做默认、不能加进 Stack，
@@ -1511,6 +1611,21 @@ async fn set_stack_member_locked(
             let route = current::mode_state(app).proxy_route;
             let route = route.as_deref().filter(|route| *route != provider_id);
             if let Some(route) = route.and_then(|id| provider(state, app, id).ok().flatten()) {
+                if !crate::proxy::provider_router::same_wire_protocol(app, &route, &target) {
+                    return Err(format!(
+                        "「{}」的协议和默认供应商「{}」不同，不能加入聚合 (\"{}\" speaks a different protocol from the default provider \"{}\" and cannot join the aggregation)",
+                        target.name, route.name, target.name, route.name
+                    ));
+                }
+            }
+        }
+        if *app == AppType::Pi {
+            let route = current::mode_state(app).proxy_route;
+            let route = route
+                .as_deref()
+                .filter(|route| *route != provider_id)
+                .and_then(|id| provider(state, app, id).ok().flatten());
+            if let Some(route) = route {
                 if !crate::proxy::provider_router::same_wire_protocol(app, &route, &target) {
                     return Err(format!(
                         "「{}」的协议和默认供应商「{}」不同，不能加入聚合 (\"{}\" speaks a different protocol from the default provider \"{}\" and cannot join the aggregation)",

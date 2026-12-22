@@ -80,6 +80,30 @@ pub fn agy(projection: &AgyProjection) -> Contract {
     }
 }
 
+/// Pi：`models.json` 里路由那一家被改成什么（供应商 key、令牌、地址、这一家自己的模型表和聚合
+/// 模型）。其余供应商保持直连、不进摘要；同契约换路由（排序、重命名以外的编辑）不碰文件。
+/// 模型表进了摘要：代理模式下编辑这家（增删模型、改思考档位）只写了库，要靠摘要变化触发重写，
+/// 否则下次列表同步会用文件里的旧表盖掉数据库。
+pub fn pi(
+    provider_id: &str,
+    entry: &crate::mode::state::PiProviderOverlay,
+    models: &Value,
+) -> Contract {
+    Contract {
+        version: CONTRACT_VERSION,
+        key: key_of(&json!({
+            "app": "pi",
+            "version": CONTRACT_VERSION,
+            "provider": provider_id,
+            "token": entry.token,
+            "baseUrl": entry.written_base_url,
+            "models": models,
+            "stack": entry.appended_models,
+        })),
+        exclusive: Map::new(),
+    }
+}
+
 /// Claude Desktop：路由模式写进 profile 的网关设置（本地路由地址、gateway token、路由那家的
 /// 模型列表）。模型列表跟着路由那家变，换路由时多半要重写文件、重启 Desktop。
 pub fn claude_desktop(profile: &Value) -> Contract {

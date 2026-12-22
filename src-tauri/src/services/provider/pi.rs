@@ -119,9 +119,12 @@ pub(super) fn update(
     let app_type = AppType::Pi;
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
+    // 持锁后先补完上一次没做完的写入（和 agy_direct 一样）：否则下面按模式做的判断可能落在
+    // 两次操作之间。
+    crate::mode::controller::settle_locked(state, &app_type)?;
     let original_id = original_id.unwrap_or(&provider.id).to_string();
 
-    state
+    let existing = state
         .db
         .get_provider_by_id(&original_id, &app_type)?
         .ok_or_else(|| AppError::InvalidInput(format!("Pi provider '{original_id}' not found")))?;
@@ -134,8 +137,16 @@ pub(super) fn update(
         return super::pi_family::rename(state, &app_type, &original_id, &provider);
     }
 
-    let previous_native =
-        crate::pi_config::replace_pi_provider_if_present(&original_id, &provider.settings_config)?;
+    // 代理模式下路由那一家在文件里已被改写成代理地址：编辑只改数据库，文件由「重算契约」按
+    // 新的行重写（契约没变就不碰）。其余供应商照旧精确替换原生节点。
+    let proxied = proxy_overlay_for_sync(state)
+        .providers
+        .contains_key(&original_id);
+    let previous_native = if proxied {
+        None
+    } else {
+        crate::pi_config::replace_pi_provider_if_present(&original_id, &provider.settings_config)?
+    };
     if let Err(error) = state.db.save_provider(&app_type, &provider) {
         if let Some(previous_native) = previous_native.as_ref() {
             if let Err(rollback) = crate::pi_config::replace_pi_provider(
@@ -150,6 +161,18 @@ pub(super) fn update(
         }
         return Err(error);
     }
+    if proxied {
+        // 路由那家：按库里的新行重算契约（文件里还是上一版的代理值）。重算失败时把库里的
+        // 行回滚：否则下一次列表同步会按旧快照还原文件、再用文件里的旧值盖掉这次编辑。
+        if let Err(error) = futures::executor::block_on(
+            crate::mode::controller::switch_route_locked(state, &app_type, &provider),
+        ) {
+            if let Err(rollback) = state.db.save_provider(&app_type, &existing) {
+                log::warn!("重算 Pi 的路由失败后回滚数据库失败（{error}）: {rollback}");
+            }
+            return Err(AppError::Message(format!("重算 Pi 的路由失败: {error}")));
+        }
+    }
     Ok(true)
 }
 
@@ -157,9 +180,26 @@ pub(super) fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
     let app_type = AppType::Pi;
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
+    // 持锁后先补完上一次没做完的写入，后面的模式判断才落在落定之后的状态上。
+    crate::mode::controller::settle_locked(state, &app_type)?;
     let Some(_) = state.db.get_provider_by_id(id, &app_type)? else {
         return Ok(());
     };
+    // 代理模式下路由那一家和 Stack 成员指着这条记录：删了会让 Pi 的契约指向不存在的供应商。
+    // 先切换 / 退出（和别的应用一样，通过界面完成），再删。
+    if crate::mode::current::is_proxy(&app_type) {
+        let mode = crate::mode::current::mode_state(&app_type);
+        if mode.routes_to(id) {
+            return Err(AppError::Message(
+                "无法删除正在路由的 Pi 供应商，请先切换到别的供应商或退出路由模式".to_string(),
+            ));
+        }
+        if crate::mode::stack::is_member(&app_type, id)? {
+            return Err(AppError::Message(
+                "无法删除聚合名单里的 Pi 供应商，请先在聚合页把它移出".to_string(),
+            ));
+        }
+    }
     // Delete is intentionally keyed by provider ID. Once the user confirms
     // deleting the provider itself, supported field edits do not change that
     // intent; the latest native value is retained only for rollback.
@@ -182,13 +222,27 @@ pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
     let app_type = AppType::Pi;
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
+    // 持锁后先补完上一次没做完的写入，后面的模式判断才落在落定之后的状态上。
+    crate::mode::controller::settle_locked(state, &app_type)?;
     let provider = state
         .db
         .get_provider_by_id(id, &app_type)?
         .ok_or_else(|| AppError::InvalidInput(format!("Pi provider '{id}' not found")))?;
+    // 代理模式下路由那一家不能移除：Pi 的契约指着它。
+    if crate::mode::current::is_proxy(&app_type)
+        && crate::mode::current::mode_state(&app_type).routes_to(id)
+    {
+        return Err(AppError::Message(
+            "无法移除正在路由的 Pi 供应商，请先切换到别的供应商或退出路由模式".to_string(),
+        ));
+    }
     let Some(removed) = crate::pi_config::remove_pi_provider(id)? else {
         return Ok(());
     };
+    // 原生节点里可能是 CC Switch 写的代理地址和令牌：先还原成写入前的值再回存卡片。
+    let mut removed = removed;
+    let overlay = proxy_overlay_for_sync(state);
+    strip_proxy_overlay(id, &mut removed, &overlay);
     let mut synced = provider;
     merge_native_config(&mut synced, removed.clone());
     if let Err(error) = state.db.save_provider(&app_type, &synced) {
@@ -206,6 +260,8 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
     let app_type = AppType::Pi;
     let _guard =
         futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
+    // 持锁后先补完上一次没做完的写入，后面的模式判断才落在落定之后的状态上。
+    crate::mode::controller::settle_locked(state, &app_type)?;
     let provider = state
         .db
         .get_provider_by_id(id, &app_type)?
@@ -213,6 +269,10 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
 
     if let Some(native) = crate::pi_config::read_pi_native_provider(id)? {
         let mut synced = provider;
+        // 代理模式下这个节点里是 CC Switch 写的地址和令牌：还原成写入前的值再回存。
+        let overlay = proxy_overlay_for_sync(state);
+        let mut native = native;
+        strip_proxy_overlay(id, &mut native, &overlay);
         merge_native_config(&mut synced, native);
         state.db.save_provider(&app_type, &synced)?;
         return Ok(SwitchResult::default());
@@ -220,7 +280,65 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
 
     ProviderService::validate_provider_settings(&app_type, &provider)?;
     crate::pi_config::insert_pi_provider(id, &provider.settings_config)?;
+    // 代理模式下新加的这家不是路由那家：保持直连，但 Pi 的契约里它的模型要在默认那家的模型表
+    // 里能看到才不会从选择器里消失（聚合模式下）。
+    if crate::mode::current::is_proxy(&app_type) {
+        futures::executor::block_on(crate::mode::controller::resync_saved_row_locked(
+            state, &app_type, &provider,
+        ))
+        .map_err(AppError::Message)?;
+    }
     Ok(SwitchResult::default())
+}
+
+/// 代理模式下 `models.json` 里路由那一家已经被改写（地址指向 `/pi`、Key 换成令牌）：同步回
+/// 数据库时会把这些字段还原成写入前的值，不把代理地址和令牌写回已保存的卡片。
+///
+/// 读不出写入记录、或指针不在代理模式时返回空。
+fn proxy_overlay_for_sync(state: &AppState) -> crate::mode::state::PiOverlay {
+    if !crate::mode::current::is_proxy(&AppType::Pi) {
+        return Default::default();
+    }
+    crate::services::provider::pi_direct::written_overlay(&AppType::Pi).unwrap_or_else(|error| {
+        log::warn!("读取 Pi 的代理写入记录失败，同步按原样进行: {error}");
+        Default::default()
+    })
+}
+
+/// 把原生节点里 CC Switch 写进去的代理字段还原成写入前的值（只动记录里写着当前值的字段）。
+fn strip_proxy_overlay(id: &str, config: &mut Value, overlay: &crate::mode::state::PiOverlay) {
+    let Some(entry) = overlay.providers.get(id) else {
+        return;
+    };
+    let Some(object) = config.as_object_mut() else {
+        return;
+    };
+    let same =
+        |key: &str, expected: &str| object.get(key).and_then(Value::as_str) == Some(expected);
+    if same("baseUrl", &entry.written_base_url) {
+        match entry.previous_base_url.as_deref() {
+            Some(previous) => {
+                object.insert("baseUrl".to_string(), Value::String(previous.to_string()));
+            }
+            None => {
+                object.remove("baseUrl");
+            }
+        }
+    }
+    if same("apiKey", &entry.written_api_key) {
+        match entry.previous_api_key.as_deref() {
+            Some(previous) => {
+                object.insert("apiKey".to_string(), Value::String(previous.to_string()));
+            }
+            None => {
+                object.remove("apiKey");
+            }
+        }
+    }
+    // 聚合追加的模型不是这家自己的：从原生节点里拿掉，数据库里的行保持原样。
+    if let Some(models) = object.get_mut("models").and_then(Value::as_array_mut) {
+        models.retain(|model| !entry.appended_models.contains(model));
+    }
 }
 
 fn sync_native_locked(
@@ -228,11 +346,14 @@ fn sync_native_locked(
     native: &IndexMap<String, Value>,
 ) -> Result<usize, AppError> {
     let saved = state.db.get_all_providers(&AppType::Pi)?;
+    let overlay = proxy_overlay_for_sync(state);
     let mut changed = 0;
 
     for (id, config) in native {
+        let mut config = config.clone();
+        strip_proxy_overlay(id, &mut config, &overlay);
         let mut provider = saved.get(id).cloned().unwrap_or_else(|| {
-            let name = native_provider_name(config).unwrap_or(id).to_string();
+            let name = native_provider_name(&config).unwrap_or(id).to_string();
             let mut imported = Provider::with_id(id.clone(), name, config.clone(), None);
             imported.category = Some("custom".to_string());
             imported.icon = Some("pi".to_string());
@@ -241,7 +362,7 @@ fn sync_native_locked(
         let is_new = !saved.contains_key(id);
         let previous_name = provider.name.clone();
         let previous_config = provider.settings_config.clone();
-        merge_native_config(&mut provider, config.clone());
+        merge_native_config(&mut provider, config);
         if !is_new && provider.name == previous_name && provider.settings_config == previous_config
         {
             continue;
@@ -278,7 +399,8 @@ fn align_native_display_name(provider: &mut Provider) {
 }
 
 fn strip_unsupported_pi_metadata(provider: &mut Provider) {
-    provider.in_failover_queue = false;
+    // Pi 现在有路由 / 聚合，可以进故障转移队列；其余只属于别的应用的元数据仍然清掉。
+    let in_failover_queue = provider.in_failover_queue;
     let Some(meta) = provider.meta.take() else {
         return;
     };
@@ -286,8 +408,10 @@ fn strip_unsupported_pi_metadata(provider: &mut Provider) {
         usage_script: meta.usage_script,
         is_partner: meta.is_partner,
         partner_promotion_key: meta.partner_promotion_key,
+        // 自定义请求头属于 Pi 原生字段（`headers`），卡片层面的覆盖设置不适用。
         ..ProviderMeta::default()
     });
+    provider.in_failover_queue = in_failover_queue;
 }
 
 #[cfg(test)]
@@ -334,7 +458,8 @@ mod tests {
             }),
             icon: None,
             icon_color: None,
-            in_failover_queue: false,
+            // Pi 支持故障转移：这个标记应当保留（`strip_unsupported_pi_metadata` 不再清它）。
+            in_failover_queue: true,
         }
     }
 
@@ -356,6 +481,15 @@ mod tests {
             team_organization_id: None,
             team_project_id: None,
         }
+    }
+
+    fn saved_in_queue(state: &AppState) -> bool {
+        state
+            .db
+            .get_provider_by_id("cc-switch-test", &AppType::Pi)
+            .unwrap()
+            .unwrap()
+            .in_failover_queue
     }
 
     #[test]
@@ -380,6 +514,8 @@ mod tests {
         assert_eq!(meta.api_format, None);
         assert_eq!(meta.custom_user_agent, None);
         assert_eq!(meta.is_partner, Some(true));
+        // 支持故障转移之后这个标记保留，不再强制清掉。
+        assert!(saved_in_queue(&state));
 
         ProviderService::switch(&state, AppType::Pi, "cc-switch-test").expect("enable provider");
         assert!(crate::pi_config::pi_provider_exists("cc-switch-test").unwrap());
@@ -868,5 +1004,56 @@ mod tests {
         ProviderService::delete(&state, AppType::Pi, "cc-switch-test")
             .expect("global selection is advisory for deletion");
         assert!(!crate::pi_config::pi_provider_exists("cc-switch-test").unwrap());
+    }
+
+    #[test]
+    #[serial]
+    fn editing_the_routed_provider_rewrites_the_proxy_contract() {
+        let _agent = TestAgentDir::new();
+        let state = state();
+        // 进入路由会启动本地代理（`TcpListener::bind`），要 tokio 运行时；端口用临时端口。
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        runtime.block_on(async {
+            let mut config = state.db.get_global_proxy_config().await.unwrap();
+            config.listen_port = 0;
+            state.db.update_global_proxy_config(config).await.unwrap();
+        });
+        let original = input("model-a");
+        ProviderService::add(&state, AppType::Pi, original.clone(), true).expect("add provider");
+        runtime
+            .block_on(crate::mode::controller::enter(&state, &AppType::Pi, false))
+            .expect("enter routing");
+        let models_path = crate::pi_config::get_pi_models_path().unwrap();
+        assert!(fs::read_to_string(&models_path).unwrap().contains("/pi/p/"));
+
+        // 路由模式下改地址和 Key：数据库存新值，文件里的代理地址跟着以前缀重写
+        let mut edited = state
+            .db
+            .get_provider_by_id("cc-switch-test", &AppType::Pi)
+            .expect("read provider")
+            .expect("provider");
+        edited.settings_config["baseUrl"] = json!("https://moved.example.com/v1");
+        edited.settings_config["apiKey"] = json!("secret-2");
+        update(&state, Some("cc-switch-test"), edited).expect("edit routed provider");
+
+        let text = fs::read_to_string(&models_path).unwrap();
+        assert!(text.contains("/pi/p/"), "{text}");
+        assert!(!text.contains("https://moved.example.com"), "{text}");
+        assert_eq!(text.matches("/pi/p/").count(), 1, "{text}");
+
+        // 退出后还原成编辑后的真实地址
+        runtime
+            .block_on(crate::mode::controller::exit(&state, &AppType::Pi))
+            .expect("exit routing");
+        let text = fs::read_to_string(&models_path).unwrap();
+        assert!(text.contains("https://moved.example.com/v1"), "{text}");
+        assert!(text.contains("secret-2"), "{text}");
+
+        // 代理服务在测试里起过：停掉，免得端口和模式状态影响后面的用例
+        runtime.block_on(async {
+            if state.proxy_service.is_running().await {
+                state.proxy_service.stop().await.expect("stop proxy");
+            }
+        });
     }
 }

@@ -47,6 +47,10 @@ const DESKTOP_PREFIX: &str = "claude-fable-ccs-";
 /// 叠在最后：`ccs-<key>--<model>@effort-high`。
 const AGY_PREFIX: &str = "ccs-";
 const AGY_SEPARATOR: &str = "--";
+/// Pi 的 Stack 模型 id：`ccs-pi-<key>--<model>`。和 Claude / Antigravity 的 `ccs-` 前缀区分开：
+/// 三个应用的模型 id 出现在同一个进程里时，解码不会串。
+const PI_PREFIX: &str = "ccs-pi-";
+const PI_SEPARATOR: &str = "--";
 const DESKTOP_CODE_DIGITS: usize = 6;
 
 /// key 的最大长度：只是为了模型 id 不至于太长。
@@ -117,6 +121,7 @@ pub fn encode(app: &AppType, key: &str, model: &str, one_m: bool) -> String {
         AppType::Codex => format!("{CODEX_PREFIX}{key}{CODEX_SEPARATOR}{model}"),
         AppType::ClaudeDesktop => format!("{DESKTOP_PREFIX}{}", desktop_code(key, model)),
         AppType::Agy => format!("{AGY_PREFIX}{key}{AGY_SEPARATOR}{model}"),
+        AppType::Pi => format!("{PI_PREFIX}{key}{PI_SEPARATOR}{model}"),
         _ => {
             let marker = if one_m { ONE_M_MARKER_FOR_CLIENT } else { "" };
             format!("{CLAUDE_PREFIX}{key}{CLAUDE_SEPARATOR}{model}{marker}")
@@ -185,6 +190,15 @@ pub fn decode<'a>(app: &AppType, id: &'a str) -> Decoded<'a> {
                 return Decoded::Plain;
             }
             (rest, AGY_SEPARATOR, false)
+        }
+        AppType::Pi => {
+            let Some(rest) = id.strip_prefix(PI_PREFIX) else {
+                return Decoded::Plain;
+            };
+            if !rest.contains(PI_SEPARATOR) {
+                return Decoded::Plain;
+            }
+            (rest, PI_SEPARATOR, false)
         }
         AppType::ClaudeDesktop => {
             let Some(rest) = id.strip_prefix(DESKTOP_PREFIX) else {
@@ -468,6 +482,111 @@ pub fn agy_published(members: &[Member], route_protocol: Option<&str>) -> Vec<Va
         .collect()
 }
 
+/// Pi 成员为什么不发布模型（给前端灰显用）。
+pub mod pi_unpublished {
+    /// 只能直连：没有 Key、自定义请求头、模型级地址、不支持的协议。
+    pub const CANNOT_ROUTE: &str = "cannotRoute";
+    /// 协议和默认那家不同：Pi 的请求体按客户端的协议发出，代理不转格式。
+    pub const WIRE_PROTOCOL: &str = "wireProtocol";
+    /// 模型表为空，或只有带模型级 `api` / `baseUrl` 的模型：没有能经代理的模型。
+    pub const NO_MODELS: &str = "noModels";
+}
+
+/// Pi 这家作为成员发布不了模型的原因（见 [`pi_unpublished`]）。`route_api` 是默认那家的协议，
+/// 不在代理模式时为 `None`，不按协议比。
+pub fn pi_unpublished_reason(provider: &Provider, route_api: Option<&str>) -> Option<&'static str> {
+    if crate::live::project::pi::unrouted_reason(provider).is_some() {
+        return Some(pi_unpublished::CANNOT_ROUTE);
+    }
+    let api = crate::live::project::pi::provider_api(provider);
+    if route_api.is_some_and(|route| route != api) {
+        return Some(pi_unpublished::WIRE_PROTOCOL);
+    }
+    if pi_publishable_models(provider).is_empty() {
+        return Some(pi_unpublished::NO_MODELS);
+    }
+    None
+}
+
+/// Pi 行里能经代理发布的模型条目（`models[]` 里去掉带模型级 `api` / `baseUrl` 的）。
+fn pi_publishable_models(provider: &Provider) -> Vec<Value> {
+    provider
+        .settings_config
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|models| {
+            models
+                .iter()
+                .filter(|model| crate::live::project::pi::stack_publishable(model))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Pi 成员发布给客户端的模型条目：id 换成 `ccs-pi-<key>--<模型>`，显示名是 `<显示名>（<供应商名>）`，
+/// 其余字段（上下文、输出上限、思考档位等）照这家自己的模型选项。发布不了的没有。
+pub fn pi_models(key: &str, provider: &Provider, route_api: Option<&str>) -> Vec<Value> {
+    if pi_unpublished_reason(provider, route_api).is_some() {
+        return Vec::new();
+    }
+    pi_publishable_models(provider)
+        .into_iter()
+        .filter_map(|model| {
+            let mut entry = model.as_object()?.clone();
+            let id = entry.get("id")?.as_str()?.trim().to_string();
+            let name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or(&id)
+                .to_string();
+            entry.insert(
+                "id".into(),
+                Value::String(encode(&AppType::Pi, key, &id, false)),
+            );
+            entry.insert(
+                "name".into(),
+                Value::String(display_name(&name, &provider.name)),
+            );
+            Some(Value::Object(entry))
+        })
+        .collect()
+}
+
+/// Pi 的这些成员发布给客户端的模型条目，按名单顺序。默认那家不发布：它自己的模型表就是默认
+/// 那几行（路由模式原样，聚合模式由契约追加其余成员的模型）。
+pub fn pi_published(members: &[Member], route_api: Option<&str>) -> Vec<Value> {
+    members
+        .iter()
+        .filter(|member| !member.route)
+        .flat_map(|member| pi_models(&member.key, &member.provider, route_api))
+        .collect()
+}
+
+/// Pi 的这条 Stack 名单里，默认那家模型表末尾要追加的其余成员模型。默认那家不在名单里、
+/// 或没有能追加的成员时为空。
+///
+/// 不能借 [`published_members`]：它对默认那家按 `model_ids` 过滤，而 Pi 默认那家的
+/// `model_ids` 本来就是空的（它的模型是原生的那几行），会被一起滤掉。
+pub fn pi_appended_models(
+    db: &Database,
+    stack: &StackState,
+    route: Option<&str>,
+) -> Result<Vec<Value>, AppError> {
+    let Some(route) = route else {
+        return Ok(Vec::new());
+    };
+    if !stack.enabled || !stack.is_member(route) {
+        return Ok(Vec::new());
+    }
+    let members = members(db, &AppType::Pi, stack, Some(route))?;
+    Ok(pi_published(
+        &members,
+        route_api(db, &AppType::Pi, Some(route))?.as_deref(),
+    ))
+}
+
 /// Claude Desktop Stack 供应商发布的一个模型。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopStackModel {
@@ -593,6 +712,10 @@ fn model_ids_of(
             .into_iter()
             .filter_map(|entry| entry.get("modelId")?.as_str().map(str::to_string))
             .collect(),
+        AppType::Pi if !route => pi_models(key, provider, route_protocol)
+            .into_iter()
+            .filter_map(|entry| entry.get("id")?.as_str().map(str::to_string))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -619,7 +742,10 @@ pub fn members(
     route: Option<&str>,
 ) -> Result<Vec<Member>, AppError> {
     let mut members = Vec::with_capacity(stack.members.len());
+    // Antigravity 按协议发布成员；Pi 按同一份记录做同样的限制，`route_api` 单独再读一次
+    // （两家只有一个应用会被调用，多读一次很小）。
     let route_protocol = route_protocol(db, app, route)?;
+    let route_api = route_api(db, app, route)?;
     for id in &stack.members {
         let Some(key) = stack.key_of(id) else {
             log::warn!("{} 的 Stack 模型成员 {id} 没有登记 key，跳过", app.as_str());
@@ -637,16 +763,17 @@ pub fn members(
             }
             None => continue,
         };
-        let route = route == Some(id.as_str());
-        let model_ids = model_ids_of(app, key, &provider, route, route_protocol);
+        let is_route = route == Some(id.as_str());
+        let model_ids = model_ids_of(app, key, &provider, is_route, route_protocol);
         let unpublished = match app {
-            AppType::Agy if !route => agy_unpublished_reason(&provider, route_protocol),
+            AppType::Agy if !is_route => agy_unpublished_reason(&provider, route_protocol),
+            AppType::Pi if !is_route => pi_unpublished_reason(&provider, route_api.as_deref()),
             _ => None,
         };
         members.push(Member {
             key: key.to_string(),
             provider,
-            route,
+            route: is_route,
             model_ids,
             unpublished,
         });
@@ -671,6 +798,25 @@ pub fn route_protocol(
         Some(Ok(provider)) => Some(crate::live::project::agy::row_wire_protocol(
             &provider.settings_config,
         )),
+        _ => None,
+    })
+}
+
+/// Pi 默认那家（代理路由）的协议：成员只发布同协议的。别的应用、不在代理模式、读不出这家时
+/// 为 `None`（不按协议比）。这里读出的是行里的值，按 `String` 返回（借用不出行）。
+pub fn route_api(
+    db: &Database,
+    app: &AppType,
+    route: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    if *app != AppType::Pi {
+        return Ok(None);
+    }
+    let Some(route) = route else {
+        return Ok(None);
+    };
+    Ok(match db.read_provider(app, route)? {
+        Some(Ok(provider)) => Some(crate::live::project::pi::provider_api(&provider).to_string()),
         _ => None,
     })
 }
@@ -788,6 +934,7 @@ pub fn agy_published_now(db: &Database) -> Result<Vec<Value>, AppError> {
     Ok(agy_published(&members, route_protocol(db, &app, route)?))
 }
 
+/// Pi 现在发布的 Stack 模型条目（写进 `models.json` 路由那家的模型表末尾，也用来回答模型
 /// 选中 Stack 模型的请求要发往的那一家。
 #[derive(Debug, Clone)]
 pub struct StackTarget {
@@ -877,6 +1024,21 @@ pub fn resolve(
         let route = state::mode_state(store, app.as_str())?.proxy_route;
         let protocol = crate::live::project::agy::row_wire_protocol(&provider.settings_config);
         if route_protocol(db, app, route.as_deref())?.is_some_and(|route| route != protocol) {
+            return Ok(Resolved::Miss(StackMiss::WireProtocol));
+        }
+    }
+    if *app == AppType::Pi {
+        // 只能直连的成员（换了协议 / 去掉 Key 之后）和在 Stack 名单里但发布不了的成员一样：
+        // 请求体按默认那家的协议发出，代理转不了。
+        if crate::live::project::pi::unrouted_reason(&provider).is_some() {
+            return Ok(Resolved::Miss(StackMiss::WireProtocol));
+        }
+        let route = state::mode_state(store, app.as_str())?.proxy_route;
+        let route_api = route_api(db, app, route.as_deref())?;
+        if route_api
+            .as_deref()
+            .is_some_and(|route| route != crate::live::project::pi::provider_api(&provider))
+        {
             return Ok(Resolved::Miss(StackMiss::WireProtocol));
         }
     }

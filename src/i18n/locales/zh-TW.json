@@ -1650,6 +1650,10 @@
       "templateDeletedUndo": "已刪除 /{{slug}}，Pi 裡不再有這個命令",
       "templateDeletedSub": "復原會把 prompts/{{slug}}.md 原樣寫回。",
       "templateRestored": "已寫回 ~/.pi/agent/prompts/{{slug}}.md"
+    },
+    "removeHint": {
+      "route": "這家是路由目標，不能從 models.json 移除；請先切換到別的供應商或退出路由模式。",
+      "stack": "這家在聚合名單裡；請先在「聚合」頁把它移出名單。"
     }
   },
   "appSwitcher": {
@@ -4810,7 +4814,8 @@
       "routeLead": "路由生效中",
       "byQueue": "依佇列",
       "stackLead": "聚合生效中 · 預設",
-      "stackValue": "{{name}} · 另有 {{count}} 家共 {{models}} 個模型"
+      "stackValue": "{{name}} · 另有 {{count}} 家共 {{models}} 個模型",
+      "piDirectCount": "已啟用 {{count}} 家供應商"
     },
     "activate": {
       "viewing": "你在查看「{{view}}」，{{app}} 目前是{{active}}。",
@@ -4883,7 +4888,12 @@
       "routeAndUse": "開始路由並使用它",
       "agyStackNoteMembers": "另有 {{names}} 共 {{count}} 個模型，會以 ccs- 前綴出現在 Antigravity 的模型選擇器裡。",
       "agyStackNoteOtherProtocol": "{{names}} 和預設的那家協定不同，模型暫不發布，留在名單裡。",
-      "agyLeaveStackNote": "以 ccs- 開頭的聚合模型會從 Antigravity 的模型選擇器裡消失；聚合名單不會刪，切回聚合模式就回來。正在用其中某個的話，要換回一般模型。"
+      "agyLeaveStackNote": "以 ccs- 開頭的聚合模型會從 Antigravity 的模型選擇器裡消失；聚合名單不會刪，切回聚合模式就回來。正在用其中某個的話，要換回一般模型。",
+      "piRouteNoteWrite": "只改寫 {{file}} 裡路由那一條（位址和 Key），檔案裡的其他供應商保持直連；不改 Pi 的 settings.json 和 auth.json。",
+      "piRouteNoteRestart": "模型來自 models.json，Pi 在啟動時讀取：重啟 Pi 後生效。",
+      "piStackNoteMembers": "把 {{names}} 的 {{count}} 個模型以 ccs-pi- 前綴追加到預設供應商的模型表末尾。只有和預設那家同協議的供應商才能聚合。",
+      "piStackNoteOtherProtocol": "{{names}} 和預設供應商的協議不同，模型暫不發布。",
+      "piLeaveStackNote": "退出聚合會從預設供應商的模型表裡刪掉 ccs-pi- 開頭的模型；Pi 裡如果還選著它，請改選一般模型。"
     },
     "help": {
       "title": "連線模式的差別",
@@ -4944,7 +4954,12 @@
       "noFailoverProtocol": "和正在路由的那家協定不同，不能加入佇列：Antigravity 一個閘道只能用一種協定。",
       "otherProtocolSkipped": "和正在路由的那家協定不同，故障轉移時會跳過它：Antigravity 一個閘道只能用一種協定。",
       "noStackProtocol": "和預設的那家協定不同，不能加入聚合：Antigravity 一個閘道只能用一種協定。",
-      "stackProtocolUnpublished": "和預設的那家協定不同，它的模型暫不發布；把預設換回同協定的供應商後恢復。"
+      "stackProtocolUnpublished": "和預設的那家協定不同，它的模型暫不發布；把預設換回同協定的供應商後恢復。",
+      "piNoKey": "沒有 API Key 的卡（用的是 Pi 的登入）只能直連。",
+      "piCustomHeaders": "填了自訂請求標頭的卡只能直連：路由不會把這些標頭帶到上游。",
+      "piModelBaseUrl": "沒有供應商層級位址、只在模型上寫了位址的卡只能直連。",
+      "piUnsupportedApi": "這個協定代理不支援，只能直連。",
+      "piInvalid": "設定不完整，只能直連。"
     },
     "section": {
       "queue": "佇列 · 依優先順序（{{count}}）",
@@ -4963,7 +4978,8 @@
       "addedEmpty": "還沒有加入供應商。",
       "available": "可加入 · {{count}}",
       "stackNoDefault": "還沒有預設供應商；切換到聚合模式時選一家。",
-      "stackDefaultHelpAgy": "不帶前綴的模型都發給它；其他已新增的供應商以 ccs- 前綴出現在 Antigravity 的模型選擇器裡，只收和它同協定的。Antigravity 只在啟動時讀模型清單，增刪供應商後要重新啟動才看得到。"
+      "stackDefaultHelpAgy": "不帶前綴的模型都發給它；其他已新增的供應商以 ccs- 前綴出現在 Antigravity 的模型選擇器裡，只收和它同協定的。Antigravity 只在啟動時讀模型清單，增刪供應商後要重新啟動才看得到。",
+      "stackDefaultHelpPi": "不帶 ccs-pi- 前綴的請求走預設那家；其餘已新增供應商的模型以 ccs-pi- 前綴追加到它的模型表。"
     }
   },
   "routingSettings": {

@@ -108,3 +108,114 @@ describe("ModeDialog exit", () => {
     expect(props.onExit).not.toHaveBeenCalled();
   });
 });
+
+describe("ModeDialog — Pi", () => {
+  const piProvider = (id: string, api: string) =>
+    ({
+      id,
+      name: id,
+      settingsConfig: { baseUrl: `https://${id}.test`, apiKey: "sk", api },
+    }) as Provider;
+
+  const renderEnter = (
+    overrides: Partial<ComponentProps<typeof ModeDialog>> = {},
+  ) => {
+    const props: ComponentProps<typeof ModeDialog> = {
+      app: "pi",
+      state: { kind: "enter", target: "route" },
+      active: "direct",
+      providers: [
+        piProvider("relay", "openai-completions"),
+        piProvider("messages", "anthropic-messages"),
+      ],
+      directId: null,
+      eligibleIds: ["relay", "messages"],
+      defaultPick: "relay",
+      stackMembers: [],
+      onClose: vi.fn(),
+      onEnter: vi.fn().mockResolvedValue(undefined),
+      onExit: vi.fn().mockResolvedValue(undefined),
+      onSwitchDirect: vi.fn(),
+      ...overrides,
+    };
+    render(<ModeDialog {...props} />);
+    return props;
+  };
+
+  it("says only the routed entry is rewritten and Pi needs a restart", () => {
+    renderEnter();
+
+    expect(
+      screen.getByText("mode.dialog.piRouteNoteWrite"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("mode.dialog.piRouteNoteRestart"),
+    ).toBeInTheDocument();
+    // 不是切换式的「改写了整个文件」
+    expect(
+      screen.queryByText("mode.dialog.routeNoteFile"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves providers of another protocol out of the aggregation", () => {
+    renderEnter({
+      state: { kind: "enter", target: "stack" },
+      stackMembers: [
+        { id: "relay", name: "relay", models: 1 },
+        { id: "messages", name: "messages", models: 1 },
+      ],
+    });
+
+    // messages 与默认那家（relay）协议不同：列出名字并说明暂不发布
+    expect(
+      screen.getByText("mode.dialog.piStackNoteOtherProtocol"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("mode.dialog.stackNoteEmpty")).toBeInTheDocument();
+  });
+
+  it("counts same-protocol members in the aggregation", () => {
+    renderEnter({
+      state: { kind: "enter", target: "stack" },
+      providers: [
+        piProvider("relay", "openai-completions"),
+        piProvider("backup", "openai-completions"),
+      ],
+      eligibleIds: ["relay", "backup"],
+      stackMembers: [
+        { id: "relay", name: "relay", models: 1 },
+        { id: "backup", name: "backup", models: 2 },
+      ],
+    });
+
+    expect(
+      screen.getByText("mode.dialog.piStackNoteMembers"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("mode.dialog.piStackNoteOtherProtocol"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns that leaving Aggregation drops the ccs-pi- models", () => {
+    renderEnter({
+      active: "stack",
+      state: { kind: "enter", target: "route" },
+    });
+
+    expect(
+      screen.getByText("mode.dialog.piLeaveStackNote"),
+    ).toBeInTheDocument();
+  });
+
+  it("restores only the routed entry when going back to direct", () => {
+    renderExit({
+      app: "pi",
+      state: { kind: "exit" },
+      active: "route",
+    });
+
+    expect(screen.getByText("mode.dialog.exitNoteFile")).toBeInTheDocument();
+    expect(
+      screen.getByText("mode.dialog.piRouteNoteRestart"),
+    ).toBeInTheDocument();
+  });
+});

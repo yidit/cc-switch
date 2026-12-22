@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { useModeActions } from "@/hooks/useModeActions";
 import { useSubscriptionQuota } from "@/lib/query/subscription";
 import { server } from "../msw/server";
@@ -134,5 +135,72 @@ describe("useModeActions", () => {
     expect(client.getQueryState(defaultPlanKey)?.isInvalidated).toBe(false);
     expect(client.getQueryState(quotaKey)?.isInvalidated).toBe(false);
     client.clear();
+  });
+});
+
+// Pi 只在启动时读 models.json：进入路由 / 聚合、退出路由都要提示重启。
+describe("useModeActions — Pi restart hint", () => {
+  const wrapperFor = () => {
+    const client = createTestQueryClient();
+    return ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+  };
+
+  beforeEach(() => {
+    server.use(
+      http.post("http://tauri.local/set_proxy_takeover_for_app", () =>
+        HttpResponse.json(null),
+      ),
+      http.post("http://tauri.local/get_proxy_status", () =>
+        HttpResponse.json({ running: true }),
+      ),
+    );
+  });
+
+  it("appends the restart hint when entering routing", async () => {
+    const { result } = renderHook(() => useModeActions("pi"), {
+      wrapper: wrapperFor(),
+    });
+
+    await act(async () => {
+      await result.current.enter("route", "relay", "Relay");
+    });
+
+    const message = vi.mocked(toast.success).mock.calls.at(-1)?.[0];
+    expect(message).toContain("mode.toast.enteredRoute");
+    expect(message).toContain("mode.toast.restartHint");
+  });
+
+  it("uses the restart wording for Aggregation", async () => {
+    const { result } = renderHook(() => useModeActions("pi"), {
+      wrapper: wrapperFor(),
+    });
+
+    await act(async () => {
+      await result.current.enter("stack", "relay", "Relay");
+    });
+
+    const message = vi.mocked(toast.success).mock.calls.at(-1)?.[0];
+    // 聚合那条本身写明要重启，不再拼重启提示
+    expect(message).toContain("mode.toast.enteredStackDesktop");
+    expect(message).not.toContain("mode.toast.restartHint");
+  });
+
+  it("appends the restart hint when going back to direct", async () => {
+    const { result } = renderHook(() => useModeActions("pi"), {
+      wrapper: wrapperFor(),
+    });
+
+    await act(async () => {
+      await result.current.exitToDirect({
+        directProviderId: null,
+        providerName: "Relay",
+      });
+    });
+
+    const message = vi.mocked(toast.success).mock.calls.at(-1)?.[0];
+    expect(message).toContain("mode.toast.exited");
+    expect(message).toContain("mode.toast.restartHint");
   });
 });

@@ -407,6 +407,9 @@ pub(super) struct OutboundHeaderPlan<'a> {
     pub(super) custom_user_agent: Option<http::HeaderValue>,
     pub(super) opencode_fallback_user_agent: Option<http::HeaderValue>,
     pub(super) anthropic_beta_value: Option<String>,
+    /// 客户端带的 `anthropic-beta` 原样透传（Pi 的 `anthropic-messages` 供应商：它按自己的
+    /// 协议发请求，代理只换地址和认证头，不往里加 Claude Code 的标记）。
+    pub(super) passthrough_anthropic_beta: bool,
     pub(super) should_send_anthropic_headers: bool,
     pub(super) codex_oauth_session_headers: Vec<(http::HeaderName, http::HeaderValue)>,
     /// A session token resolved for this managed Copilot Auto request.
@@ -568,10 +571,14 @@ impl OutboundHeaderPlan<'_> {
             if key_str.eq_ignore_ascii_case("anthropic-beta") {
                 if !saw_anthropic_beta {
                     saw_anthropic_beta = true;
-                    if let Some(ref beta_val) = self.anthropic_beta_value {
-                        if let Ok(hv) = http::HeaderValue::from_str(beta_val) {
-                            ordered_headers.append("anthropic-beta", hv);
+                    if !self.passthrough_anthropic_beta {
+                        if let Some(ref beta_val) = self.anthropic_beta_value {
+                            if let Ok(hv) = http::HeaderValue::from_str(beta_val) {
+                                ordered_headers.append("anthropic-beta", hv);
+                            }
                         }
+                    } else {
+                        ordered_headers.append(key.clone(), value.clone());
                     }
                 }
                 continue;
@@ -641,8 +648,8 @@ impl OutboundHeaderPlan<'_> {
             }
         }
 
-        // 如果原始请求中没有 anthropic-beta 且有值需要添加，追加
-        if !saw_anthropic_beta {
+        // 如果原始请求中没有 anthropic-beta 且有值需要添加，追加（透传客户端的协议不加自己的值）
+        if !saw_anthropic_beta && !self.passthrough_anthropic_beta {
             if let Some(ref beta_val) = self.anthropic_beta_value {
                 if let Ok(hv) = http::HeaderValue::from_str(beta_val) {
                     ordered_headers.append("anthropic-beta", hv);

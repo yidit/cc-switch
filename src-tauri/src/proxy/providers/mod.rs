@@ -31,6 +31,7 @@ mod gemini;
 pub(crate) mod gemini_schema;
 pub mod gemini_shadow;
 pub(crate) mod inline_think;
+pub mod pi;
 pub(crate) mod reasoning_bridge;
 pub(crate) mod responses_late_arguments;
 pub mod streaming;
@@ -104,6 +105,7 @@ pub use codex::{
     strip_codex_hosted_web_search, strip_codex_openai_only_request_fields,
 };
 pub use gemini::GeminiAdapter;
+pub use pi::PiAdapter;
 
 /// 供应商类型枚举
 ///
@@ -136,10 +138,10 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         AppType::Codex => Box::new(CodexAdapter::new()),
         AppType::Gemini => Box::new(GeminiAdapter::new()),
         AppType::Agy => Box::new(agy::AgyAdapter::new()),
+        AppType::Pi => Box::new(PiAdapter::new()),
         AppType::GrokBuild => Box::new(CodexAdapter::new()),
         AppType::OpenCode | AppType::OpenClaw | AppType::Hermes => Box::new(CodexAdapter::new()),
-        AppType::Pi
-        | AppType::Mcode
+        AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
         | AppType::Omp

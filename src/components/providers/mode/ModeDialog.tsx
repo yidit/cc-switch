@@ -22,7 +22,10 @@ import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { logFrontendInfo } from "@/lib/frontendLogger";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
-import { agyWireProtocol } from "@/components/providers/presentation";
+import {
+  agyWireProtocol,
+  piWireProtocol,
+} from "@/components/providers/presentation";
 import {
   StackSubagentFields,
   type StackSubagentValue,
@@ -35,6 +38,7 @@ const CLIENT_FILE: Partial<Record<AppId, string>> = {
   gemini: "~/.gemini/.env",
   grokbuild: "~/.grok/config.toml",
   agy: "~/.gemini/config/config.json",
+  pi: "~/.pi/agent/models.json",
 };
 
 export type ModeDialogState =
@@ -184,14 +188,15 @@ function EnterBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  // Antigravity 只发布和默认那家同协议的成员（同后端 `stack::agy_unpublished_reason`）
+  // Antigravity 只发布和默认那家同协议的成员（同后端 `stack::agy_unpublished_reason`）；
+  // Pi 同理（`stack::pi_unpublished_reason`），只是协议看的是 `api`。
   const otherProtocol = (id: string) => {
-    if (app !== "agy" || !pickedProvider) return false;
+    if ((app !== "agy" && app !== "pi") || !pickedProvider) return false;
     const member = providers.find((p) => p.id === id);
-    return (
-      member !== undefined &&
-      agyWireProtocol(member) !== agyWireProtocol(pickedProvider)
-    );
+    if (member === undefined) return false;
+    return app === "agy"
+      ? agyWireProtocol(member) !== agyWireProtocol(pickedProvider)
+      : piWireProtocol(member) !== piWireProtocol(pickedProvider);
   };
   const otherMembers = stackMembers.filter(
     (m) => m.id !== pick && !otherProtocol(m.id),
@@ -207,67 +212,100 @@ function EnterBody({
           t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
           t("mode.dialog.desktopRouteNoteKeepRunning", { app: appName }),
         ]
-      : target === "route" && app === "agy"
+      : target === "route" && app === "pi"
         ? [
-            t("mode.dialog.routeNoteFile", {
+            // Pi 是累加式：只改写路由那一家，其余供应商保持直连
+            t("mode.dialog.piRouteNoteWrite", {
               file: CLIENT_FILE[app] ?? "",
             }),
-            t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
-            t("mode.dialog.agyRouteNoteSwitch"),
+            t("mode.dialog.piRouteNoteRestart"),
             t("mode.dialog.routeNoteKeepRunning"),
           ]
-        : target === "route"
+        : target === "route" && app === "agy"
           ? [
               t("mode.dialog.routeNoteFile", {
                 file: CLIENT_FILE[app] ?? "",
               }),
-              t("mode.dialog.routeNoteSwitch"),
+              t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
+              t("mode.dialog.agyRouteNoteSwitch"),
               t("mode.dialog.routeNoteKeepRunning"),
             ]
-          : app === "agy"
+          : target === "route"
             ? [
-                otherMembers.length > 0
-                  ? t("mode.dialog.agyStackNoteMembers", {
-                      names: otherMembers.map((m) => m.name).join("、"),
-                      count: memberModels,
-                    })
-                  : t("mode.dialog.stackNoteEmpty"),
-                ...(leftOutMembers.length > 0
-                  ? [
-                      t("mode.dialog.agyStackNoteOtherProtocol", {
-                        names: leftOutMembers.map((m) => m.name).join("、"),
-                      }),
-                    ]
-                  : []),
-                t("mode.dialog.stackNoteNoFailover"),
-                t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
+                t("mode.dialog.routeNoteFile", {
+                  file: CLIENT_FILE[app] ?? "",
+                }),
+                t("mode.dialog.routeNoteSwitch"),
+                t("mode.dialog.routeNoteKeepRunning"),
               ]
-            : app === "claude-desktop"
+            : app === "agy"
               ? [
                   otherMembers.length > 0
-                    ? t("mode.dialog.desktopStackNoteMembers", {
+                    ? t("mode.dialog.agyStackNoteMembers", {
                         names: otherMembers.map((m) => m.name).join("、"),
                         count: memberModels,
                       })
                     : t("mode.dialog.stackNoteEmpty"),
-                  t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
-                  t("mode.dialog.desktopRouteNoteKeepRunning", {
-                    app: appName,
-                  }),
-                ]
-              : [
-                  otherMembers.length > 0
-                    ? t("mode.dialog.stackNoteMembers", {
-                        names: otherMembers.map((m) => m.name).join("、"),
-                        count: memberModels,
-                      })
-                    : t("mode.dialog.stackNoteEmpty"),
-                  t("mode.dialog.stackNoteNoFailover"),
-                  // Claude Code 运行中就会读到改过的 settings.json，不用重启。
-                  ...(app === "codex"
-                    ? [t("mode.dialog.stackNoteRestartCodex", { app: appName })]
+                  ...(leftOutMembers.length > 0
+                    ? [
+                        t("mode.dialog.agyStackNoteOtherProtocol", {
+                          names: leftOutMembers.map((m) => m.name).join("、"),
+                        }),
+                      ]
                     : []),
-                ];
+                  t("mode.dialog.stackNoteNoFailover"),
+                  t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
+                ]
+              : app === "pi"
+                ? [
+                    otherMembers.length > 0
+                      ? t("mode.dialog.piStackNoteMembers", {
+                          names: otherMembers.map((m) => m.name).join("、"),
+                          count: memberModels,
+                        })
+                      : t("mode.dialog.stackNoteEmpty"),
+                    ...(leftOutMembers.length > 0
+                      ? [
+                          t("mode.dialog.piStackNoteOtherProtocol", {
+                            names: leftOutMembers.map((m) => m.name).join("、"),
+                          }),
+                        ]
+                      : []),
+                    t("mode.dialog.stackNoteNoFailover"),
+                    t("mode.dialog.piRouteNoteRestart"),
+                  ]
+                : app === "claude-desktop"
+                  ? [
+                      otherMembers.length > 0
+                        ? t("mode.dialog.desktopStackNoteMembers", {
+                            names: otherMembers.map((m) => m.name).join("、"),
+                            count: memberModels,
+                          })
+                        : t("mode.dialog.stackNoteEmpty"),
+                      t("mode.dialog.desktopRouteNoteRestart", {
+                        app: appName,
+                      }),
+                      t("mode.dialog.desktopRouteNoteKeepRunning", {
+                        app: appName,
+                      }),
+                    ]
+                  : [
+                      otherMembers.length > 0
+                        ? t("mode.dialog.stackNoteMembers", {
+                            names: otherMembers.map((m) => m.name).join("、"),
+                            count: memberModels,
+                          })
+                        : t("mode.dialog.stackNoteEmpty"),
+                      t("mode.dialog.stackNoteNoFailover"),
+                      // Claude Code 运行中就会读到改过的 settings.json，不用重启。
+                      ...(app === "codex"
+                        ? [
+                            t("mode.dialog.stackNoteRestartCodex", {
+                              app: appName,
+                            }),
+                          ]
+                        : []),
+                    ];
   if (active === "stack" && target === "route") {
     notes.push(
       t(
@@ -275,7 +313,9 @@ function EnterBody({
           ? "mode.dialog.desktopLeaveStackNote"
           : app === "agy"
             ? "mode.dialog.agyLeaveStackNote"
-            : "mode.dialog.leaveStackNote",
+            : app === "pi"
+              ? "mode.dialog.piLeaveStackNote"
+              : "mode.dialog.leaveStackNote",
       ),
     );
   }
@@ -452,15 +492,27 @@ function ExitBody({
             t("mode.dialog.desktopRouteNoteRestart", { app: appName }),
             t("mode.dialog.desktopExitNoteRouteKept"),
           ]
-        : [
-            t("mode.dialog.exitNoteFile", {
-              file: CLIENT_FILE[app] ?? "",
-              provider,
-            }),
-            active === "stack"
-              ? t("mode.dialog.leaveStackNote")
-              : t("mode.dialog.exitNoteRouteKept"),
-          ];
+        : app === "pi"
+          ? [
+              // 只还原被改写的路由那一家，其余供应商一直是直连
+              t("mode.dialog.exitNoteFile", {
+                file: CLIENT_FILE[app] ?? "",
+                provider,
+              }),
+              t("mode.dialog.piRouteNoteRestart"),
+              active === "stack"
+                ? t("mode.dialog.piLeaveStackNote")
+                : t("mode.dialog.exitNoteRouteKept"),
+            ]
+          : [
+              t("mode.dialog.exitNoteFile", {
+                file: CLIENT_FILE[app] ?? "",
+                provider,
+              }),
+              active === "stack"
+                ? t("mode.dialog.leaveStackNote")
+                : t("mode.dialog.exitNoteRouteKept"),
+            ];
 
   const confirm = async () => {
     if (busy) return;

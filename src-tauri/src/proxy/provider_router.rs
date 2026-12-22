@@ -28,21 +28,32 @@ pub(crate) fn provider_supports_failover(app_type: &AppType, provider: &Provider
     match app_type {
         AppType::Codex => !crate::proxy::providers::is_codex_official_provider(provider),
         AppType::Agy => crate::services::provider::agy_direct::can_route(provider),
+        // Pi 只能直连的卡（OAuth、自定义请求头、模型级地址、不支持的协议）当不了路由。
+        AppType::Pi => crate::live::project::pi::unrouted_reason(provider).is_none(),
         _ => true,
     }
 }
 
 /// 队列里的 `provider` 能不能接 `route`（路由那家）的请求。Antigravity 一个网关只讲一种协议
 /// （genai 或 OpenAI Chat，写在客户端的契约里），代理不转格式，协议不同的卡收到的请求体根本
-/// 不对，所以跳过。别的应用不受限。
+/// 不对，所以跳过。Pi 同理：请求按路由那家的协议发出，别的协议的卡接不了。别的应用不受限。
 pub(crate) fn same_wire_protocol(
     app_type: &AppType,
     route: &Provider,
     provider: &Provider,
 ) -> bool {
     use crate::live::project::agy::row_wire_protocol;
-    *app_type != AppType::Agy
-        || row_wire_protocol(&route.settings_config) == row_wire_protocol(&provider.settings_config)
+    match app_type {
+        AppType::Agy => {
+            row_wire_protocol(&route.settings_config)
+                == row_wire_protocol(&provider.settings_config)
+        }
+        AppType::Pi => {
+            crate::live::project::pi::provider_api(route)
+                == crate::live::project::pi::provider_api(provider)
+        }
+        _ => true,
+    }
 }
 
 /// 供应商路由器

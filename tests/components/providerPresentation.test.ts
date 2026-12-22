@@ -1520,3 +1520,137 @@ describe("official account card management", () => {
     },
   );
 });
+
+// Pi 是第一个「累加式 + 路由模式」的应用：直连视图用累加式卡片，路由 / 聚合按切换式的
+// 目标 / 成员画；只能直连的卡（同后端 `live::project::pi::unrouted_reason`）不能当目标。
+const piNode = (id: string, config: Record<string, unknown>): Provider =>
+  provider(id, { settingsConfig: config });
+
+const piRelay = piNode("pi-relay", {
+  baseUrl: "https://relay.test/v1",
+  apiKey: "sk",
+  api: "openai-completions",
+  models: [{ id: "model-a" }],
+});
+const piBackup = piNode("pi-backup", {
+  baseUrl: "https://backup.test",
+  apiKey: "sk2",
+  api: "openai-completions",
+});
+const piOauth = piNode("pi-oauth", { baseUrl: "https://oauth.test" });
+const piHeaders = piNode("pi-headers", {
+  baseUrl: "https://headers.test",
+  apiKey: "sk",
+  headers: { "x-team": "dev" },
+});
+const piMessages = piNode("pi-messages", {
+  baseUrl: "https://messages.test",
+  apiKey: "sk",
+  api: "anthropic-messages",
+});
+
+function buildPi(
+  overrides: Partial<SwitchModeInput> & { active: AppMode; view: AppMode },
+) {
+  const enable = vi.fn();
+  const remove = vi.fn();
+  const input: SwitchModeInput = {
+    app: "pi",
+    t,
+    providers: [piRelay, piBackup, piOauth, piHeaders, piMessages],
+    directId: null,
+    routeId: null,
+    failoverOn: false,
+    queue: [],
+    stackMembers: new Map(),
+    routingReason: () => "reason",
+    serviceRunning: true,
+    additiveDirect: {
+      isInConfig: (p) =>
+        ["pi-relay", "pi-backup", "pi-messages"].includes(p.id),
+      enable,
+      remove,
+    },
+    actions: actions(),
+    ...overrides,
+  };
+  return { sections: buildSwitchSections(input), input, enable, remove };
+}
+
+describe("Pi switch cards", () => {
+  it("draws the direct view as additive: added / available and enable / remove", () => {
+    const { sections, enable, remove } = buildPi({
+      active: "direct",
+      view: "direct",
+    });
+    expect(sections.map((section) => section.key)).toEqual([
+      "added",
+      "available",
+    ]);
+    expect(item(sections, "pi-relay").section).toBe("added");
+    expect(item(sections, "pi-oauth").section).toBe("available");
+
+    button(sections, "pi-relay", "remove").onClick();
+    expect(remove).toHaveBeenCalledWith(piRelay);
+    button(sections, "pi-oauth", "enable").onClick();
+    expect(enable).toHaveBeenCalledWith(piOauth);
+  });
+
+  it("blocks direct-only cards from routing with the matching reason", () => {
+    // 正在路由（没开故障转移）：每张卡都有「路由到这里」；只能直连的卡换成带原因的置灰按钮
+    const { sections } = buildPi({
+      active: "route",
+      view: "route",
+      routeId: "pi-relay",
+    });
+    for (const [id, reason] of [
+      ["pi-oauth", "providerCard.reason.piNoKey"],
+      ["pi-headers", "providerCard.reason.piCustomHeaders"],
+    ] as const) {
+      expect(button(sections, id, "blocked").disabledReason).toBe(reason);
+    }
+    // anthropic-messages 在代理支持的四种协议里：照常可以路由到这里
+    expect(button(sections, "pi-messages", "routeHere")).toBeDefined();
+  });
+
+  it("routes to a card that supports routing", () => {
+    const { sections, input } = buildPi({
+      active: "route",
+      view: "route",
+      routeId: "pi-relay",
+    });
+    expect(item(sections, "pi-relay").status?.label).toBe(
+      "providerCard.status.routing",
+    );
+    button(sections, "pi-backup", "routeHere").onClick();
+    expect(input.actions.routeTo).toHaveBeenCalledWith(piBackup);
+  });
+
+  it("marks stack members of a different protocol and refuses them", () => {
+    const { sections } = buildPi({
+      active: "direct",
+      view: "stack",
+      directId: "pi-relay",
+      stackMembers: new Map([["pi-messages", 1]]),
+    });
+    expect(item(sections, "pi-messages").chips.map((chip) => chip.key)).toEqual(
+      ["otherProtocol"],
+    );
+    expect(button(sections, "pi-backup", "add").disabledReason).toBeUndefined();
+  });
+
+  it("keeps the routed provider in the additive view and refuses its removal", () => {
+    const { sections } = buildPi({
+      active: "route",
+      view: "direct",
+      routeId: "pi-relay",
+    });
+    expect(item(sections, "pi-relay").tone).toBe("route");
+    expect(item(sections, "pi-relay").status?.label).toBe(
+      "providerCard.status.routing",
+    );
+    expect(button(sections, "pi-relay", "remove").disabledReason).toBe(
+      "pi.removeHint.route",
+    );
+  });
+});

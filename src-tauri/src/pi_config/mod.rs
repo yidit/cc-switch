@@ -347,6 +347,31 @@ fn lock_models_file() -> MutexGuard<'static, ()> {
     crate::sync_utils::lock_file_operation(&MODELS_FILE_LOCK)
 }
 
+/// `models.json` 里的 `providers` 表（键保持不变）。文件不存在、或只有空白 / BOM 时是空表；
+/// 有内容但解析不了、根或 `providers` 不是对象时报错。给代理路由的改写用
+/// （`services::provider::pi_direct`）。
+pub(crate) fn read_pi_providers_map() -> Result<Map<String, Value>, AppError> {
+    let _guard = lock_models_file();
+    let path = get_pi_models_path()?;
+    let document = match read_models_document(&path) {
+        Ok(document) => document,
+        // 空文件等同于没有文件：代理改写会从这里建出路由那一家。
+        Err(_) if read_file_is_blank(&path) => return Ok(Map::new()),
+        Err(error) => return Err(error),
+    };
+    providers(&document, &path).map(Clone::clone)
+}
+
+/// 文件存在但没有任何内容（只含空白 / BOM）。
+fn read_file_is_blank(path: &Path) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    std::str::from_utf8(&bytes)
+        .map(|text| text.trim_start_matches('\u{feff}').trim().is_empty())
+        .unwrap_or(false)
+}
+
 fn read_pi_native_providers_locked(path: &Path) -> Result<IndexMap<String, Value>, AppError> {
     let document = read_models_document(path)?;
     let providers = providers(&document, path)?;

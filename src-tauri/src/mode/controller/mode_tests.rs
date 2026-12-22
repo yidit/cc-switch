@@ -7167,3 +7167,259 @@ async fn codex_proxy_catalog_follows_an_upgraded_codex() {
     assert!(mirrors_official());
     assert!(mode(&AppType::Codex).attached);
 }
+
+// ─── Pi：累加式的路由 / 聚合 ────────────────────────────────────────────────
+
+fn pi_models_path() -> std::path::PathBuf {
+    crate::pi_config::get_pi_models_path().unwrap()
+}
+
+/// 写一份带注释和尾逗号的 `models.json`，返回路径。
+fn seed_pi_models(text: &str) {
+    let path = pi_models_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+}
+
+fn pi_models() -> String {
+    fs::read_to_string(pi_models_path()).unwrap()
+}
+
+fn pi_node(base_url: &str, key: &str, api: &str) -> Value {
+    json!({
+        "name": key,
+        "baseUrl": base_url,
+        "apiKey": format!("sk-{key}"),
+        "api": api,
+        "models": [{ "id": format!("{key}-model") }],
+    })
+}
+
+fn pi_row(id: &str, key: &str, api: &str) -> Provider {
+    Provider::with_id(
+        id.to_string(),
+        key.to_string(),
+        pi_node(&format!("https://{key}.test/v1"), key, api),
+        None,
+    )
+}
+
+const PI_MODELS: &str = r#"{
+  // Pi 的显式供应商
+  "providers": {
+    "relay": {
+      "name": "Relay",
+      "baseUrl": "https://relay.test/v1",
+      "apiKey": "sk-relay",
+      "api": "openai-completions",
+      "models": [{ "id": "relay-model" }],
+    },
+    "backup": {
+      "name": "Backup",
+      "baseUrl": "https://backup.test",
+      "apiKey": "sk-backup",
+      "api": "openai-completions",
+    },
+  },
+}"#;
+
+#[tokio::test]
+#[serial]
+async fn pi_entering_routing_rewrites_only_the_route_provider() {
+    let _home = Home::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    seed_pi_models(PI_MODELS);
+    let state = state_with(
+        AppType::Pi,
+        &[
+            pi_row("relay", "relay", "openai-completions"),
+            pi_row("backup", "backup", "openai-completions"),
+        ],
+        "relay",
+    )
+    .await;
+    enter(&state, &AppType::Pi, false).await.expect("enter");
+    let proxy_url = state.proxy_service.build_proxy_urls().await.unwrap().0;
+    let text = pi_models();
+    assert!(text.contains("// Pi 的显式供应商"), "{text}");
+    assert!(text.contains(&format!("{proxy_url}/pi/p/")), "{text}");
+    assert!(!text.contains("https://relay.test"), "{text}");
+    // 其余供应商保持直连
+    assert!(text.contains("https://backup.test"), "{text}");
+    assert!(text.contains("sk-backup"), "{text}");
+    // `models.json` 之外的文件不碰：只改了 models.json
+    let written = state::written(&DeviceStore::for_device(), "pi")
+        .unwrap()
+        .unwrap();
+    assert!(written.pi.expect("overlay").providers.contains_key("relay"));
+}
+
+#[tokio::test]
+#[serial]
+async fn pi_leaving_routing_restores_the_route_provider() {
+    let _home = Home::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    seed_pi_models(PI_MODELS);
+    let state = state_with(
+        AppType::Pi,
+        &[pi_row("relay", "relay", "openai-completions")],
+        "relay",
+    )
+    .await;
+
+    enter(&state, &AppType::Pi, false).await.expect("enter");
+    exit(&state, &AppType::Pi).await.expect("exit");
+    let text = pi_models();
+    assert!(text.contains("https://relay.test/v1"), "{text}");
+    assert!(text.contains("sk-relay"), "{text}");
+    assert!(!text.contains("/pi/p/"), "{text}");
+    // 注释还在（JSONC 补丁不重排文件）
+    assert!(text.contains("// Pi 的显式供应商"), "{text}");
+}
+
+#[tokio::test]
+#[serial]
+async fn pi_switching_the_route_moves_the_rewritten_provider() {
+    let _home = Home::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    seed_pi_models(PI_MODELS);
+    let state = state_with(
+        AppType::Pi,
+        &[
+            pi_row("relay", "relay", "openai-completions"),
+            pi_row("backup", "backup", "openai-completions"),
+        ],
+        "relay",
+    )
+    .await;
+
+    enter(&state, &AppType::Pi, false).await.expect("enter");
+    set_route(&state, &AppType::Pi, "backup")
+        .await
+        .expect("route");
+    let text = pi_models();
+    assert!(text.contains("https://relay.test/v1"), "{text}");
+    assert!(text.contains("sk-relay"), "{text}");
+    assert!(!text.contains("https://backup.test"), "{text}");
+}
+
+#[tokio::test]
+#[serial]
+async fn pi_stack_appends_and_removes_the_member_models() {
+    let _home = Home::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    seed_pi_models(PI_MODELS);
+    let state = state_with(
+        AppType::Pi,
+        &[
+            pi_row("relay", "relay", "openai-completions"),
+            pi_row("backup", "backup", "openai-completions"),
+        ],
+        "relay",
+    )
+    .await;
+
+    enter_with_route(&state, &AppType::Pi, true, Some("relay"))
+        .await
+        .expect("enter stack");
+    set_stack_member(&state, &AppType::Pi, "backup", true)
+        .await
+        .expect("add member");
+    let text = pi_models();
+    assert!(text.contains("ccs-pi-"), "{text}");
+    assert!(text.contains("backup-model"), "{text}");
+
+    set_stack_member(&state, &AppType::Pi, "backup", false)
+        .await
+        .expect("remove member");
+    let text = pi_models();
+    assert!(!text.contains("ccs-pi-"), "{text}");
+}
+
+#[tokio::test]
+#[serial]
+async fn pi_refuses_a_member_with_another_protocol() {
+    let _home = Home::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    seed_pi_models(PI_MODELS);
+    let state = state_with(
+        AppType::Pi,
+        &[
+            pi_row("relay", "relay", "openai-completions"),
+            pi_row("messages", "messages", "anthropic-messages"),
+        ],
+        "relay",
+    )
+    .await;
+
+    enter_with_route(&state, &AppType::Pi, true, Some("relay"))
+        .await
+        .expect("enter stack");
+    let error = set_stack_member(&state, &AppType::Pi, "messages", true)
+        .await
+        .expect_err("different protocol");
+    assert!(error.message.contains("协议"), "{error:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn pi_refuses_a_route_that_cannot_be_proxied() {
+    let _home = Home::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    seed_pi_models(r#"{"providers": {"oauth": {"baseUrl": "https://oauth.test"}}}"#);
+    let state = state_with(
+        AppType::Pi,
+        &[Provider::with_id(
+            "oauth".to_string(),
+            "OAuth".to_string(),
+            json!({ "baseUrl": "https://oauth.test" }),
+            None,
+        )],
+        "oauth",
+    )
+    .await;
+
+    let error = enter_with_route(&state, &AppType::Pi, false, Some("oauth"))
+        .await
+        .expect_err("no key");
+    assert!(error.contains("API Key"), "{error}");
+    let text = pi_models();
+    assert!(text.contains("https://oauth.test"), "{text}");
+}
+
+#[tokio::test]
+#[serial]
+async fn pi_a_crash_while_entering_is_finished_on_startup() {
+    let _home = Home::new();
+    let _agent = crate::pi_config::test_support::TestAgentDir::new();
+    seed_pi_models(PI_MODELS);
+    let state = state_with(
+        AppType::Pi,
+        &[pi_row("relay", "relay", "openai-completions")],
+        "relay",
+    )
+    .await;
+
+    // pending 之后崩（还没写文件）：启动时放弃，文件保持直连
+    failpoint::crash_at(Some("pending"));
+    let result = enter(&state, &AppType::Pi, false).await;
+    failpoint::crash_at(None);
+    assert!(result.is_err());
+    crate::mode::operation::recover_on_startup(&state.db);
+    assert!(!mode(&AppType::Pi).is_proxy());
+    assert!(pi_models().contains("https://relay.test/v1"));
+
+    // 文件已经写完再崩：启动时前滚，模式和文件都停在路由
+    failpoint::crash_at(Some("target"));
+    let result = enter(&state, &AppType::Pi, false).await;
+    failpoint::crash_at(None);
+    assert!(result.is_err());
+    crate::mode::operation::recover_on_startup(&state.db);
+    assert!(mode(&AppType::Pi).is_proxy());
+    let text = pi_models();
+    assert!(text.contains("/pi/p/"), "{text}");
+    assert!(!text.contains("https://relay.test"), "{text}");
+    if state.proxy_service.is_running().await {
+        state.proxy_service.stop().await.unwrap();
+    }
+}

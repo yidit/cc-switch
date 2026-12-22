@@ -283,6 +283,14 @@ impl RequestContext {
         self
     }
 
+    /// 从改写后的转发路径（不含代理前缀）提取模型名，给模型在 URI 里的协议用（Gemini）。
+    /// 和 [`with_model_from_uri`](Self::with_model_from_uri) 一样只读路径段。
+    pub fn with_model_from_path(mut self, path: &str) -> Self {
+        self.request_model =
+            extract_gemini_model_from_path(path).unwrap_or_else(|| "unknown".to_string());
+        self
+    }
+
     /// 创建 RequestForwarder
     ///
     /// 使用共享的 ProviderRouter，确保熔断器状态跨请求保持

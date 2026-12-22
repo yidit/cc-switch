@@ -447,6 +447,9 @@ impl ProxyServer {
             // openai 走 `/v1/...`，供应商和 Gemini CLI 各管各的。
             .route("/agy/v1beta/*path", any(handlers::handle_agy))
             .route("/agy/v1/*path", any(handlers::handle_agy))
+            // Pi 路由模式：`models.json` 里路由那家的地址写成 `<代理>/pi/p/<token>/...`，
+            // 剩余路径按这家自己的 `api` 拼（Chat / Responses / Anthropic / Gemini）。
+            .route("/pi/p/*path", any(handlers::pi::handle_pi))
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(handlers::MAX_REQUEST_BODY_BYTES))
             // 拒绝网页发来的请求（最外层，读请求体之前）：见 browser_guard

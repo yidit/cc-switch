@@ -28,6 +28,7 @@ it("orders route-mode apps with local-proxy apps first", () => {
     "codex",
     "gemini",
     "grokbuild",
+    "pi",
     "agy",
     "claude-desktop",
   ]);

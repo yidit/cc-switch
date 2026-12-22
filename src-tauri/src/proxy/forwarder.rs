@@ -2524,6 +2524,10 @@ impl RequestForwarder {
             codex_impersonate_claude_code,
             codex_anthropic_one_m,
         );
+        // Pi 的 anthropic-messages 供应商：请求按它自己的协议发，客户端带的 anthropic-beta
+        // 原样透传，代理不注入 Claude Code 的标记。
+        let passthrough_anthropic_beta = matches!(app_type, AppType::Pi)
+            && crate::live::project::pi::provider_api(provider) == "anthropic-messages";
 
         let mut ordered_headers = OutboundHeaderPlan {
             upstream_host,
@@ -2539,6 +2543,7 @@ impl RequestForwarder {
             custom_user_agent,
             opencode_fallback_user_agent,
             anthropic_beta_value,
+            passthrough_anthropic_beta,
             should_send_anthropic_headers,
             codex_oauth_session_headers,
             copilot_auto_session_token: auto_route

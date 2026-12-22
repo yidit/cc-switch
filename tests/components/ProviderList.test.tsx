@@ -1603,6 +1603,80 @@ describe("ProviderList Component", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("draws Pi's direct view in switch mode as additive cards", async () => {
+    const relay = createProvider({
+      id: "pi-relay",
+      name: "Pi Relay",
+      settingsConfig: {
+        baseUrl: "https://relay.test",
+        apiKey: "sk",
+      },
+    });
+    const backup = createProvider({
+      id: "pi-backup",
+      name: "Pi Backup",
+      settingsConfig: {
+        baseUrl: "https://backup.test",
+        apiKey: "sk2",
+      },
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [relay, backup],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_pi_current_state`, () =>
+        HttpResponse.json({
+          enabledProviderIds: ["pi-relay"],
+          defaultProviderId: null,
+        }),
+      ),
+    );
+    const remove = vi.fn();
+    const enable = vi.fn();
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [relay.id]: relay, [backup.id]: backup }}
+        currentProviderId=""
+        appId="pi"
+        onSwitch={enable}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onRemoveFromConfig={remove}
+        switchMode={switchMode({
+          additiveDirect: {
+            isInConfig: (p) => p.id === "pi-relay",
+            enable: (p) => enable(p),
+            remove: (p) => remove(p),
+          },
+        })}
+      />,
+    );
+
+    await waitFor(() => {
+      const latest = (id: string) =>
+        providerCardRenderSpy.mock.calls
+          .map(([props]) => props)
+          .filter((props) => props.provider.id === id)
+          .at(-1);
+      // 已添加的那家：主操作是「移除」；可添加的那家：主操作是「启用」
+      expect(
+        latest("pi-relay").presentation.buttons.map(
+          (button: any) => button.key,
+        ),
+      ).toEqual(["remove"]);
+      expect(
+        latest("pi-backup").presentation.buttons.map(
+          (button: any) => button.key,
+        ),
+      ).toEqual(["enable"]);
+    });
+  });
+
   it("keeps the empty state and no account card while signed out of DeepSeek", async () => {
     dshAccountStatusMock.mockReturnValue({
       data: { signedIn: false, expired: false, profile: null },

@@ -407,8 +407,27 @@ export function ProviderList({
       // 队列按没过滤的全部供应商剔掉已不存在的 id：序号和上下移要按完整队列算，
       // 搜索只决定画哪些卡
       const known = new Set(sortedProviders.map((p) => p.id));
+      // Pi 的直连视图用累加式卡片：`models.json` 里每家供应商各用各的地址，直连时就是 Pi 自己
+      // 的启用状态（「已添加 / 可添加」「启用 / 移除」），不按切换式的「当前那一家」画。
+      const additiveDirect = appHas(appId, "piFamily")
+        ? {
+            isInConfig,
+            stateUnavailable: !isPiStateReady,
+            routeId: switchMode.routeId,
+            activeMode: switchMode.active,
+            stackMemberIds: switchMode.stackMembers
+              ? Array.from(switchMode.stackMembers.keys())
+              : [],
+            enable: (provider: Provider) => onSwitch(provider),
+            remove: (provider: Provider) =>
+              onRemoveFromConfig
+                ? onRemoveFromConfig(provider)
+                : onDelete(provider),
+          }
+        : undefined;
       return buildSwitchSections({
         ...switchMode,
+        additiveDirect,
         app: appId,
         t,
         providers: filteredProviders,

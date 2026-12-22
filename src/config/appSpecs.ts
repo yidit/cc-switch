@@ -161,9 +161,9 @@ export const APP_SPECS = {
     officialSubscription: false,
   },
   pi: {
-    localProxy: false,
-    routeMode: false,
-    stack: false,
+    localProxy: true,
+    routeMode: true,
+    stack: true,
     additive: true,
     skills: true,
     mcp: true,

@@ -1650,6 +1650,10 @@
       "templateDeletedUndo": "Deleted /{{slug}}; Pi no longer has this command",
       "templateDeletedSub": "Undo writes prompts/{{slug}}.md back as it was. ",
       "templateRestored": "Wrote ~/.pi/agent/prompts/{{slug}}.md back"
+    },
+    "removeHint": {
+      "route": "This provider is the routing target, so it can't be removed from models.json. Switch to another provider or leave routing mode first.",
+      "stack": "This provider is in the aggregation list; remove it on the Aggregation tab first."
     }
   },
   "appSwitcher": {
@@ -4810,7 +4814,8 @@
       "routeLead": "Routing is active",
       "byQueue": "by queue",
       "stackLead": "Aggregation is active · default",
-      "stackValue": "{{name}} · {{count}} more with {{models}} models"
+      "stackValue": "{{name}} · {{count}} more with {{models}} models",
+      "piDirectCount": "{{count}} providers enabled"
     },
     "activate": {
       "viewing": "You're viewing “{{view}}”. {{app}} is currently on {{active}}.",
@@ -4883,7 +4888,12 @@
       "routeAndUse": "Start routing and use it",
       "agyStackNoteMembers": "{{names}} add {{count}} models, shown in the Antigravity model picker with the ccs- prefix.",
       "agyStackNoteOtherProtocol": "{{names}} use a different protocol than the default, so their models aren't published; they stay on the list.",
-      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model."
+      "agyLeaveStackNote": "The ccs- aggregated models disappear from the Antigravity model picker. The aggregation list is kept and they come back when you switch to aggregation again. If you're using one of them, pick a regular model.",
+      "piRouteNoteWrite": "Only the routed provider's entry in {{file}} is rewritten (address and key); other providers in the file stay direct. Pi's settings.json and auth.json are not touched.",
+      "piRouteNoteRestart": "Models come from models.json, which Pi reads at launch: restart Pi to pick up the change.",
+      "piStackNoteMembers": "{{names}}'s {{count}} models are appended to the default provider's model list with the ccs-pi- prefix. Only providers speaking the same protocol as the default can be aggregated.",
+      "piStackNoteOtherProtocol": "{{names}} uses a different protocol from the default provider, so its models are not published for now.",
+      "piLeaveStackNote": "Leaving Aggregation removes the ccs-pi- models from the default provider's list. If Pi still has one selected, pick a normal model in Pi."
     },
     "help": {
       "title": "How the connection modes differ",
@@ -4944,7 +4954,12 @@
       "noFailoverProtocol": "Uses a different protocol than the provider being routed to, so it can't join the queue: an Antigravity gateway speaks only one protocol.",
       "otherProtocolSkipped": "Uses a different protocol than the provider being routed to, so failover skips it: an Antigravity gateway speaks only one protocol.",
       "noStackProtocol": "Uses a different protocol than the default provider, so it can't join the aggregation: an Antigravity gateway speaks only one protocol.",
-      "stackProtocolUnpublished": "Uses a different protocol than the default provider, so its models aren't published for now. They come back once the default is a provider with the same protocol."
+      "stackProtocolUnpublished": "Uses a different protocol than the default provider, so its models aren't published for now. They come back once the default is a provider with the same protocol.",
+      "piNoKey": "Cards without an API key (Pi sign-in) can only connect directly.",
+      "piCustomHeaders": "Cards with custom request headers can only connect directly: routing doesn't copy the headers upstream.",
+      "piModelBaseUrl": "Cards without a provider-level address (only model-level URLs) can only connect directly.",
+      "piUnsupportedApi": "This API protocol isn't supported by routing; the card can only connect directly.",
+      "piInvalid": "The configuration is incomplete, so the card can only connect directly."
     },
     "section": {
       "queue": "Queue · by priority ({{count}})",
@@ -4963,7 +4978,8 @@
       "addedEmpty": "No providers added yet.",
       "available": "Available · {{count}}",
       "stackNoDefault": "No default provider yet. You pick one when switching to Aggregation.",
-      "stackDefaultHelpAgy": "Models without a prefix go to it; other added providers appear in the Antigravity model picker with the ccs- prefix, and only those with the same protocol are included. Antigravity reads the model list only at launch, so restart it to see added or removed providers."
+      "stackDefaultHelpAgy": "Models without a prefix go to it; other added providers appear in the Antigravity model picker with the ccs- prefix, and only those with the same protocol are included. Antigravity reads the model list only at launch, so restart it to see added or removed providers.",
+      "stackDefaultHelpPi": "Requests without a ccs-pi- prefix go to the default provider; other added providers' models are appended to its model list with the ccs-pi- prefix."
     }
   },
   "routingSettings": {

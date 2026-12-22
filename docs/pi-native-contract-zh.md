@@ -52,7 +52,7 @@ Pi 在全局设置中保存的当前供应商和模型不进入供应商列表�
 
 - Pi `/login`、`auth.json` 中的 OAuth/API Key 登录、令牌保存和刷新
 - 默认供应商或默认模型写入
-- 路由、网关、代理、故障转移和请求头合成
+- Pi 运行时的网关、请求头合成、协议转换（路由 / 聚合只改写 `models.json` 里路由那一条的地址和 Key，见 `docs/pi-route-stack-zh.md`）
 - Pi 运行时内置供应商与内置模型目录的复制
 - 完整 `compat`、`modelOverrides` 和费用编辑器；思考档位只提供 Pi 原生 `thinkingLevelMap` 的轻量入口
 - 相对会话目录的全局猜测

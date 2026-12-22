@@ -32,24 +32,37 @@ fn require_failover_provider(
                 "这张卡只能直连（官方订阅、没填 Key 或用了自定义 CA 证书），不能加入故障转移队列"
                     .to_string()
             }
+            AppType::Pi => {
+                "这张卡只能直连（用的是 Pi 的登录、填了自定义请求头、只在模型上写了地址，或协议不受代理支持），不能加入故障转移队列"
+                    .to_string()
+            }
             _ => "Codex Official 账号卡不支持自动故障转移".to_string(),
         });
     }
-    // Antigravity 的队列只收和路由那家同协议的卡（选家时也会跳过，防止之后换了路由留下的）。
-    if *app_type == AppType::Agy {
+    // Antigravity、Pi 的队列只收和路由那家同协议的卡（选家时也会跳过，防止之后换了路由留下的）。
+    if matches!(app_type, AppType::Agy | AppType::Pi) {
         let route =
             crate::mode::current::provider_for(db, app_type, crate::mode::current::Purpose::InUse)
                 .map_err(|error| error.to_string())?
                 .filter(|id| id != provider_id)
                 .and_then(|id| db.get_provider_by_id(&id, app_type).ok().flatten())
-                .filter(crate::services::provider::agy_direct::can_route);
+                .filter(|route| {
+                    *app_type != AppType::Agy
+                        || crate::services::provider::agy_direct::can_route(route)
+                });
         if route.is_some_and(|route| {
             !crate::proxy::provider_router::same_wire_protocol(app_type, &route, &provider)
         }) {
-            return Err(
-                "这张卡的协议和路由那家不同：Antigravity 一个网关只能用一种协议，不能加入故障转移队列"
-                    .to_string(),
-            );
+            return Err(match app_type {
+                AppType::Pi => {
+                    "这张卡的协议和路由那家不同：Pi 的请求按路由那家的协议发出，不能加入故障转移队列"
+                        .to_string()
+                }
+                _ => {
+                    "这张卡的协议和路由那家不同：Antigravity 一个网关只能用一种协议，不能加入故障转移队列"
+                        .to_string()
+                }
+            });
         }
     }
     Ok(provider)
@@ -67,8 +80,9 @@ mod tests {
     fn failover_rejects_apps_without_a_proxy_data_plane() {
         assert!(require_failover_app("claude").is_ok());
         assert!(require_failover_app("agy").is_ok());
+        assert!(require_failover_app("pi").is_ok());
         assert!(require_failover_app("claude-desktop").is_err());
-        assert!(require_failover_app("pi").is_err());
+        assert!(require_failover_app("opencode").is_err());
     }
 
     #[test]
@@ -161,7 +175,7 @@ pub async fn get_failover_queue(
 ) -> Result<Vec<FailoverQueueItem>, String> {
     let app_enum = require_failover_app(&app_type)?;
     let queue = state.db.get_failover_queue(&app_enum)?;
-    if !matches!(app_enum, AppType::Codex | AppType::Agy) {
+    if !matches!(app_enum, AppType::Codex | AppType::Agy | AppType::Pi) {
         return Ok(queue);
     }
     let providers = state

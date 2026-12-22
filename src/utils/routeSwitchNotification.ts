@@ -45,7 +45,8 @@ export function routeSwitchNotification(
       app === "gemini" ||
       app === "grokbuild" ||
       app === "claude-desktop" ||
-      app === "agy")
+      app === "agy" ||
+      app === "pi")
   ) {
     message += t("mode.toast.clientConfigChanged", {
       app: APP_DISPLAY_NAME[app],

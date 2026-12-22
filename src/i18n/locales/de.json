@@ -1650,6 +1650,10 @@
       "templateDeletedUndo": "/{{slug}} gelöscht; Pi kennt diesen Befehl nicht mehr",
       "templateDeletedSub": "„Rückgängig“ schreibt prompts/{{slug}}.md unverändert zurück. ",
       "templateRestored": "~/.pi/agent/prompts/{{slug}}.md wurde zurückgeschrieben"
+    },
+    "removeHint": {
+      "route": "Dieser Anbieter ist das Routing-Ziel und kann nicht aus models.json entfernt werden. Erst zu einem anderen Anbieter wechseln oder das Routing beenden.",
+      "stack": "Dieser Anbieter steht in der Bündelungsliste; entferne ihn zuerst im Tab „Bündelung“."
     }
   },
   "appSwitcher": {
@@ -4810,7 +4814,8 @@
       "routeLead": "Routing ist aktiv",
       "byQueue": "nach Warteschlange",
       "stackLead": "Aggregation ist aktiv · Standard",
-      "stackValue": "{{name}} · {{count}} weitere mit {{models}} Modellen"
+      "stackValue": "{{name}} · {{count}} weitere mit {{models}} Modellen",
+      "piDirectCount": "{{count}} Anbieter aktiviert"
     },
     "activate": {
       "viewing": "Sie sehen „{{view}}“. {{app}} ist derzeit auf {{active}}.",
@@ -4883,7 +4888,12 @@
       "routeAndUse": "Routing starten und verwenden",
       "agyStackNoteMembers": "{{names}} fügen {{count}} Modelle hinzu, die in der Modellauswahl von Antigravity mit dem Präfix ccs- erscheinen.",
       "agyStackNoteOtherProtocol": "{{names}} nutzen ein anderes Protokoll als der Standard, daher werden ihre Modelle nicht veröffentlicht; sie bleiben auf der Liste.",
-      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell."
+      "agyLeaveStackNote": "Die aggregierten ccs--Modelle verschwinden aus der Modellauswahl von Antigravity. Die Aggregationsliste bleibt erhalten und sie kehren zurück, wenn du wieder zur Aggregation wechselst. Nutzt du gerade eines davon, wähle ein normales Modell.",
+      "piRouteNoteWrite": "In {{file}} wird nur der Eintrag des gerouteten Anbieters umgeschrieben (Adresse und Schlüssel); alle anderen Anbieter in der Datei bleiben direkt. Pi's settings.json und auth.json werden nicht verändert.",
+      "piRouteNoteRestart": "Modelle kommen aus models.json, die Pi beim Start liest: Pi neu starten, damit die Änderung wirksam wird.",
+      "piStackNoteMembers": "Die {{count}} Modelle von {{names}} werden mit dem Präfix ccs-pi- an die Modellliste des Standard-Anbieters angehängt. Nur Anbieter mit demselben Protokoll wie der Standard lassen sich bündeln.",
+      "piStackNoteOtherProtocol": "{{names}} spricht ein anderes Protokoll als der Standard-Anbieter, daher werden die Modelle vorerst nicht veröffentlicht.",
+      "piLeaveStackNote": "Beim Verlassen der Bündelung werden die ccs-pi--Modelle aus der Liste des Standard-Anbieters entfernt. Ist in Pi noch eines ausgewählt, wähle dort ein normales Modell."
     },
     "help": {
       "title": "Worin sich die Verbindungsmodi unterscheiden",
@@ -4944,7 +4954,12 @@
       "noFailoverProtocol": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, und kann daher nicht in die Warteschlange: Ein Antigravity-Gateway spricht nur ein Protokoll.",
       "otherProtocolSkipped": "Nutzt ein anderes Protokoll als der Anbieter, an den gerade geroutet wird, daher überspringt das Failover ihn: Ein Antigravity-Gateway spricht nur ein Protokoll.",
       "noStackProtocol": "Nutzt ein anderes Protokoll als der Standardanbieter und kann daher nicht zur Aggregation hinzugefügt werden: Ein Antigravity-Gateway spricht nur ein Protokoll.",
-      "stackProtocolUnpublished": "Nutzt ein anderes Protokoll als der Standardanbieter, daher werden seine Modelle vorerst nicht veröffentlicht. Sie kehren zurück, sobald der Standard wieder ein Anbieter mit demselben Protokoll ist."
+      "stackProtocolUnpublished": "Nutzt ein anderes Protokoll als der Standardanbieter, daher werden seine Modelle vorerst nicht veröffentlicht. Sie kehren zurück, sobald der Standard wieder ein Anbieter mit demselben Protokoll ist.",
+      "piNoKey": "Karten ohne API-Schlüssel (Pi-Anmeldung) können sich nur direkt verbinden.",
+      "piCustomHeaders": "Karten mit eigenen Anfrage-Headern können sich nur direkt verbinden: Routing überträgt die Header nicht.",
+      "piModelBaseUrl": "Karten ohne Anbieter-Adresse (nur Modell-URLs) können sich nur direkt verbinden.",
+      "piUnsupportedApi": "Dieses API-Protokoll wird vom Routing nicht unterstützt; die Karte kann sich nur direkt verbinden.",
+      "piInvalid": "Die Konfiguration ist unvollständig, daher ist nur eine direkte Verbindung möglich."
     },
     "section": {
       "queue": "Warteschlange · nach Priorität ({{count}})",
@@ -4963,7 +4978,8 @@
       "addedEmpty": "Noch keine Anbieter hinzugefügt.",
       "available": "Verfügbar · {{count}}",
       "stackNoDefault": "Noch kein Standardanbieter. Sie wählen einen beim Wechsel zur Aggregation.",
-      "stackDefaultHelpAgy": "Modelle ohne Präfix gehen an ihn; andere hinzugefügte Anbieter erscheinen in der Modellauswahl von Antigravity mit dem Präfix ccs-, aber nur solche mit demselben Protokoll. Antigravity liest die Modellliste nur beim Start; starte es neu, um hinzugefügte oder entfernte Anbieter zu sehen."
+      "stackDefaultHelpAgy": "Modelle ohne Präfix gehen an ihn; andere hinzugefügte Anbieter erscheinen in der Modellauswahl von Antigravity mit dem Präfix ccs-, aber nur solche mit demselben Protokoll. Antigravity liest die Modellliste nur beim Start; starte es neu, um hinzugefügte oder entfernte Anbieter zu sehen.",
+      "stackDefaultHelpPi": "Anfragen ohne ccs-pi--Präfix gehen an den Standard-Anbieter; die Modelle weiterer hinzugefügter Anbieter werden ihm mit dem Präfix ccs-pi- angehängt."
     }
   },
   "routingSettings": {

@@ -6,6 +6,7 @@
 
 pub mod dotenv;
 pub mod json;
+pub mod json5;
 pub mod toml;
 
 use std::fmt;

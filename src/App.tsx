@@ -1683,6 +1683,10 @@ function App() {
     onCreate: () => openAddProvider(currentModeView),
     searchOpen: providerSearchOpen,
     onSearchOpenChange: setProviderSearchOpen,
+    // 累加式应用（含 Pi 的路由模式下直连视图）：卡片上的「移除」只删客户端文件里的节点，卡片留着
+    onRemoveFromConfig: appHas(activeApp, "additive")
+      ? (provider: Provider) => setConfirmAction({ provider, action: "remove" })
+      : undefined,
   };
 
   const renderProviderList = () => {

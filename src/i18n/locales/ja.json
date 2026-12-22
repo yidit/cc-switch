@@ -1650,6 +1650,10 @@
       "templateDeletedUndo": "/{{slug}} を削除しました。Pi からこのコマンドはなくなります",
       "templateDeletedSub": "元に戻すと prompts/{{slug}}.md をそのまま書き戻します。",
       "templateRestored": "~/.pi/agent/prompts/{{slug}}.md を書き戻しました"
+    },
+    "removeHint": {
+      "route": "このプロバイダーはルーティング先のため models.json から削除できません。別のプロバイダーに切り替えるか、ルーティングを終了してください。",
+      "stack": "このプロバイダーは集約一覧にあります。「集約」タブで先に一覧から外してください。"
     }
   },
   "appSwitcher": {
@@ -4810,7 +4814,8 @@
       "routeLead": "ルーティングが有効",
       "byQueue": "キュー順",
       "stackLead": "集約が有効 · 既定",
-      "stackValue": "{{name}} · ほか {{count}} 社、{{models}} モデル"
+      "stackValue": "{{name}} · ほか {{count}} 社、{{models}} モデル",
+      "piDirectCount": "{{count}} 個のプロバイダーを有効化中"
     },
     "activate": {
       "viewing": "「{{view}}」を表示中です。{{app}} は現在{{active}}です。",
@@ -4883,7 +4888,12 @@
       "routeAndUse": "ルーティングを開始して使う",
       "agyStackNoteMembers": "{{names}} の計 {{count}} 個のモデルが、ccs- プレフィックス付きで Antigravity のモデル選択に表示されます。",
       "agyStackNoteOtherProtocol": "{{names}} はデフォルトとプロトコルが異なるため、モデルは公開されません。リストには残ります。",
-      "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。集約リストは削除されず、集約モードに戻すと復活します。そのいずれかを使用中なら、通常のモデルに切り替えてください。"
+      "agyLeaveStackNote": "ccs- で始まる集約モデルは Antigravity のモデル選択から消えます。集約リストは削除されず、集約モードに戻すと復活します。そのいずれかを使用中なら、通常のモデルに切り替えてください。",
+      "piRouteNoteWrite": "{{file}} のルーティング対象のエントリだけを書き換えます（アドレスとキー）。ほかのプロバイダーは直接接続のままで、Pi の settings.json と auth.json は変更しません。",
+      "piRouteNoteRestart": "モデルは models.json から読み込まれ、Pi は起動時に読むため、変更を反映するには Pi を再起動してください。",
+      "piStackNoteMembers": "{{names}} の {{count}} 個のモデルを ccs-pi- 接頭辞付きで既定プロバイダーのモデル一覧の末尾に追加します。既定プロバイダーと同じプロトコルのプロバイダーだけが集約できます。",
+      "piStackNoteOtherProtocol": "{{names}} は既定プロバイダーとプロトコルが異なるため、モデルは今は公開されません。",
+      "piLeaveStackNote": "集約を終了すると、既定プロバイダーの一覧から ccs-pi- のモデルが削除されます。Pi でまだ選択している場合は通常のモデルを選び直してください。"
     },
     "help": {
       "title": "接続モードの違い",
@@ -4944,7 +4954,12 @@
       "noFailoverProtocol": "ルーティング中のプロバイダーとプロトコルが異なるため、キューに追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
       "otherProtocolSkipped": "ルーティング中のプロバイダーとプロトコルが異なるため、フェイルオーバーでは飛ばされます。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
       "noStackProtocol": "デフォルトのプロバイダーとプロトコルが異なるため、集約に追加できません。Antigravity のゲートウェイは 1 つのプロトコルしか使えません。",
-      "stackProtocolUnpublished": "デフォルトのプロバイダーとプロトコルが異なるため、このモデルは今は公開されません。同じプロトコルのプロバイダーをデフォルトに戻すと復活します。"
+      "stackProtocolUnpublished": "デフォルトのプロバイダーとプロトコルが異なるため、このモデルは今は公開されません。同じプロトコルのプロバイダーをデフォルトに戻すと復活します。",
+      "piNoKey": "API キーのないカード（Pi のログインを使用）は直接接続のみです。",
+      "piCustomHeaders": "カスタムリクエストヘッダーのあるカードは直接接続のみです。ルーティングはヘッダーを上流に引き継ぎません。",
+      "piModelBaseUrl": "プロバイダー単位のアドレスがなくモデル単位の URL しかないカードは直接接続のみです。",
+      "piUnsupportedApi": "この API プロトコルはルーティングでサポートされていないため、直接接続のみです。",
+      "piInvalid": "設定が不完全なため、直接接続のみです。"
     },
     "section": {
       "queue": "キュー · 優先順（{{count}}）",
@@ -4963,7 +4978,8 @@
       "addedEmpty": "まだプロバイダーを追加していません。",
       "available": "追加できるもの · {{count}}",
       "stackNoDefault": "既定のプロバイダーはまだありません。集約に切り替えるときに選びます。",
-      "stackDefaultHelpAgy": "プレフィックスのないモデルはすべてここに送られます。追加した他のプロバイダーは ccs- プレフィックス付きで Antigravity のモデル選択に表示され、同じプロトコルのものだけが対象です。Antigravity はモデル一覧を起動時にしか読まないため、追加・削除後は再起動してください。"
+      "stackDefaultHelpAgy": "プレフィックスのないモデルはすべてここに送られます。追加した他のプロバイダーは ccs- プレフィックス付きで Antigravity のモデル選択に表示され、同じプロトコルのものだけが対象です。Antigravity はモデル一覧を起動時にしか読まないため、追加・削除後は再起動してください。",
+      "stackDefaultHelpPi": "ccs-pi- 接頭辞のないリクエストは既定プロバイダーに送られ、追加したほかのプロバイダーのモデルは ccs-pi- 接頭辞付きでそのモデル一覧に追加されます。"
     }
   },
   "routingSettings": {
