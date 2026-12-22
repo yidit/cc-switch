@@ -31,7 +31,7 @@ pub(crate) fn models_file() -> Result<LiveFile, AppError> {
 
 /// 读 `models.providers`；文件不存在时是空表（和 `pi_config` 的读取一致）。
 pub(crate) fn read_providers() -> Result<Map<String, Value>, AppError> {
-    Ok(crate::pi_config::read_pi_providers_map()?)
+    crate::pi_config::read_pi_providers_map()
 }
 
 /// 进入 / 重写代理：把 `route_id`（代理路由那一家）改写到本地代理，`stack_models` 是追加到
@@ -40,6 +40,7 @@ pub(crate) fn read_providers() -> Result<Map<String, Value>, AppError> {
 /// 文件里是写进去的代理值，编辑后的地址 / Key 以库里的行为准。
 ///
 /// 契约没变时（`unchanged` 判定在调用方）不调用这里；调用方只落定状态。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_proxy(
     db: &Database,
     op_name: &str,

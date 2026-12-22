@@ -359,7 +359,7 @@ pub(crate) fn read_pi_providers_map() -> Result<Map<String, Value>, AppError> {
         Err(_) if read_file_is_blank(&path) => return Ok(Map::new()),
         Err(error) => return Err(error),
     };
-    providers(&document, &path).map(Clone::clone)
+    providers(&document, &path).cloned()
 }
 
 /// 文件存在但没有任何内容（只含空白 / BOM）。
