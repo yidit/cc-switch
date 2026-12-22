@@ -139,7 +139,7 @@ pub(super) fn update(
 
     // 代理模式下路由那一家在文件里已被改写成代理地址：编辑只改数据库，文件由「重算契约」按
     // 新的行重写（契约没变就不碰）。其余供应商照旧精确替换原生节点。
-    let proxied = proxy_overlay_for_sync(state)
+    let proxied = proxy_overlay_for_sync()
         .providers
         .contains_key(&original_id);
     let previous_native = if proxied {
@@ -241,7 +241,7 @@ pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
     };
     // 原生节点里可能是 CC Switch 写的代理地址和令牌：先还原成写入前的值再回存卡片。
     let mut removed = removed;
-    let overlay = proxy_overlay_for_sync(state);
+    let overlay = proxy_overlay_for_sync();
     strip_proxy_overlay(id, &mut removed, &overlay);
     let mut synced = provider;
     merge_native_config(&mut synced, removed.clone());
@@ -270,7 +270,7 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
     if let Some(native) = crate::pi_config::read_pi_native_provider(id)? {
         let mut synced = provider;
         // 代理模式下这个节点里是 CC Switch 写的地址和令牌：还原成写入前的值再回存。
-        let overlay = proxy_overlay_for_sync(state);
+        let overlay = proxy_overlay_for_sync();
         let mut native = native;
         strip_proxy_overlay(id, &mut native, &overlay);
         merge_native_config(&mut synced, native);
@@ -295,7 +295,7 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
 /// 数据库时会把这些字段还原成写入前的值，不把代理地址和令牌写回已保存的卡片。
 ///
 /// 读不出写入记录、或指针不在代理模式时返回空。
-fn proxy_overlay_for_sync(state: &AppState) -> crate::mode::state::PiOverlay {
+fn proxy_overlay_for_sync() -> crate::mode::state::PiOverlay {
     if !crate::mode::current::is_proxy(&AppType::Pi) {
         return Default::default();
     }
@@ -313,9 +313,10 @@ fn strip_proxy_overlay(id: &str, config: &mut Value, overlay: &crate::mode::stat
     let Some(object) = config.as_object_mut() else {
         return;
     };
-    let same =
-        |key: &str, expected: &str| object.get(key).and_then(Value::as_str) == Some(expected);
-    if same("baseUrl", &entry.written_base_url) {
+    // 先按当前值判断要不要还原，再改：判断必须先于写入（写后值就变了）。
+    let restore_base_url =
+        object.get("baseUrl").and_then(Value::as_str) == Some(entry.written_base_url.as_str());
+    if restore_base_url {
         match entry.previous_base_url.as_deref() {
             Some(previous) => {
                 object.insert("baseUrl".to_string(), Value::String(previous.to_string()));
@@ -325,7 +326,9 @@ fn strip_proxy_overlay(id: &str, config: &mut Value, overlay: &crate::mode::stat
             }
         }
     }
-    if same("apiKey", &entry.written_api_key) {
+    let restore_api_key =
+        object.get("apiKey").and_then(Value::as_str) == Some(entry.written_api_key.as_str());
+    if restore_api_key {
         match entry.previous_api_key.as_deref() {
             Some(previous) => {
                 object.insert("apiKey".to_string(), Value::String(previous.to_string()));
@@ -346,7 +349,7 @@ fn sync_native_locked(
     native: &IndexMap<String, Value>,
 ) -> Result<usize, AppError> {
     let saved = state.db.get_all_providers(&AppType::Pi)?;
-    let overlay = proxy_overlay_for_sync(state);
+    let overlay = proxy_overlay_for_sync();
     let mut changed = 0;
 
     for (id, config) in native {
