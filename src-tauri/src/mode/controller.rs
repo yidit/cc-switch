@@ -592,7 +592,16 @@ async fn write_proxy(
             );
             let unchanged = !force && live_now.has_contract(&contract.key);
             target.contract = Some(contract);
-            let pending = pending(target);
+            let mut pending = pending(target);
+            // 快照也要落定：契约摘要不含原地址 / 原 Key，代理模式下编辑它们后摘要可能不变
+            // （`unchanged` 为真、不重写文件），但退出时要还原成编辑后的值，不能留旧快照；
+            // 同时契约自己带的 `baseUrl` 也来自这个快照（编辑后地址前缀可能换了路径）。
+            pending.written = Some(crate::mode::state::Written {
+                pi: Some(crate::mode::state::PiOverlay {
+                    providers: std::collections::BTreeMap::from([(route.id.clone(), overlay)]),
+                }),
+                ..Default::default()
+            });
             if unchanged {
                 commit_state(state, app, &pending)?;
             } else {
