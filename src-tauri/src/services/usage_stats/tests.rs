@@ -2778,6 +2778,149 @@ fn test_effective_usage_dedup_matches_legacy_codex_proxy_without_cache_writes(
 }
 
 #[test]
+fn test_effective_usage_dedup_matches_pi_session_fresh_input_against_total_proxy(
+) -> Result<(), AppError> {
+    // Pi 会话行记的是 fresh 输入，代理行按上游口径可能是含缓存的总量
+    // （OpenAI 兼容上游的 prompt_tokens）。两种都要算同一次请求。
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        // 1) 总量口径的代理行：input 31747 = fresh 2296 + cache_read 29451
+        insert_usage_log(
+            &conn,
+            "pi-proxy-total",
+            "pi",
+            "openkodo",
+            "deepseek-v4",
+            "proxy",
+            30_000,
+            31_747,
+            1_027,
+            29_451,
+            0,
+            200,
+            "0.01",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs SET input_token_semantics = ?1
+                 WHERE request_id = 'pi-proxy-total'",
+            [INPUT_TOKEN_SEMANTICS_FRESH],
+        )?;
+        insert_usage_log(
+            &conn,
+            "pi-session-vs-total",
+            "pi",
+            "_pi_session",
+            "deepseek-v4",
+            "pi_session",
+            30_004,
+            2_296,
+            1_027,
+            29_451,
+            0,
+            200,
+            "0.01",
+        )?;
+        // 2) fresh 口径的代理行（anthropic-messages 上游）：原样相等即可去重
+        insert_usage_log(
+            &conn,
+            "pi-proxy-fresh",
+            "pi",
+            "openkodo",
+            "glm-5",
+            "proxy",
+            40_000,
+            800,
+            200,
+            1_200,
+            0,
+            200,
+            "0.01",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs SET input_token_semantics = ?1
+                 WHERE request_id = 'pi-proxy-fresh'",
+            [INPUT_TOKEN_SEMANTICS_FRESH],
+        )?;
+        insert_usage_log(
+            &conn,
+            "pi-session-vs-fresh",
+            "pi",
+            "_pi_session",
+            "glm-5",
+            "pi_session",
+            40_005,
+            800,
+            200,
+            1_200,
+            0,
+            200,
+            "0.01",
+        )?;
+        // 3) 归因不到请求的会话行（工具结果 / 压缩摘要）：没有对应代理行，保留
+        insert_usage_log(
+            &conn,
+            "pi-session-tool-result",
+            "pi",
+            "_pi_session",
+            "unknown",
+            "pi_session",
+            30_010,
+            500,
+            40,
+            0,
+            10,
+            200,
+            "0.00",
+        )?;
+        // 4) 开了路由但没经过代理的请求（另一家的会话在意料外）：没有代理行，保留
+        insert_usage_log(
+            &conn,
+            "pi-session-no-proxy",
+            "pi",
+            "_pi_session",
+            "kimi-k3",
+            "pi_session",
+            60_000,
+            1_500,
+            300,
+            900,
+            0,
+            200,
+            "0.00",
+        )?;
+    }
+
+    let conn = lock_conn!(db.conn);
+    let ranged = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
+    assert!(ranged.contains("NOT IN"), "{ranged}");
+    for filter in [effective_usage_log_filter("l"), ranged] {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id"
+        ))?;
+        let request_ids = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(
+            request_ids,
+            [
+                "pi-proxy-fresh",
+                "pi-proxy-total",
+                "pi-session-no-proxy",
+                "pi-session-tool-result"
+            ]
+        );
+    }
+
+    // 统计口径：两条重复的会话行不再计入
+    drop(conn);
+    let summary = db.get_usage_summary(None, None, None, None, None)?;
+    assert_eq!(summary.total_requests, 4);
+
+    Ok(())
+}
+
+#[test]
 fn test_get_model_stats() -> Result<(), AppError> {
     let db = Database::memory()?;
 

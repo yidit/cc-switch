@@ -826,6 +826,26 @@ fn session_proxy_model_match_sql(
     )
 }
 
+/// 会话行与代理行的输入 token 比对。
+///
+/// 其它来源两边口径一致，直接比 `input_tokens`。Pi 的会话行记的是 fresh 输入（不含
+/// 缓存），而代理行的输入有两种存法：OpenAI 兼容上游的 `prompt_tokens` 含缓存，默认
+/// 口径下原样存成总量；`anthropic-messages` 上游、或供应商标了「输入含缓存」时存成
+/// fresh。两种都按「总输入」比对，所以 Pi 额外接受代理行等于会话 fresh 输入的情况。
+fn session_proxy_input_match_sql(proxy: &str, session: &str, session_source: &str) -> String {
+    format!(
+        "(
+            {proxy}.input_tokens = {session}.input_tokens
+            OR (
+                {session_source} = 'pi_session'
+                AND {proxy}.input_tokens = {session}.input_tokens
+                    + {session}.cache_read_tokens
+                    + {session}.cache_creation_tokens
+            )
+        )"
+    )
+}
+
 pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
     let data_source = data_source_expr(log_alias);
     let proxy_data_source = data_source_expr("proxy_dedup");
@@ -839,9 +859,10 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
         &format!("{log_alias}.app_type"),
         &data_source,
     );
+    let input_match = session_proxy_input_match_sql("proxy_dedup", log_alias, &data_source);
     format!(
         "NOT (
-            {data_source} IN ('session_log', 'codex_session', 'gemini_session', 'opencode_session')
+            {data_source} IN ({DEDUP_SESSION_SOURCES_SQL})
             AND EXISTS (
                 SELECT 1
                 FROM proxy_request_logs proxy_dedup
@@ -849,14 +870,14 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
                   AND {app_type_match}
                   AND proxy_dedup.status_code >= 200
                   AND proxy_dedup.status_code < 300
-                  AND proxy_dedup.input_tokens = {log_alias}.input_tokens
+                  AND {input_match}
                   AND proxy_dedup.output_tokens = {log_alias}.output_tokens
                   AND proxy_dedup.cache_read_tokens = {log_alias}.cache_read_tokens
                   AND (
                       proxy_dedup.cache_creation_tokens = {log_alias}.cache_creation_tokens
                       OR (
                           {log_alias}.cache_creation_tokens = 0
-                          AND {data_source} IN ('codex_session', 'gemini_session', 'opencode_session')
+                          AND {data_source} IN ('codex_session', 'gemini_session', 'opencode_session', 'pi_session')
                       )
                       OR (
                           proxy_dedup.cache_creation_tokens = 0
@@ -875,7 +896,7 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
 
 /// 参与跨源去重的会话日志来源（和 [`effective_usage_log_filter`] 同口径）。
 const DEDUP_SESSION_SOURCES_SQL: &str =
-    "'session_log', 'codex_session', 'gemini_session', 'opencode_session'";
+    "'session_log', 'codex_session', 'gemini_session', 'opencode_session', 'pi_session'";
 
 /// Dashboard 读路径用的去重条件：语义和 [`effective_usage_log_filter`] 完全一致，
 /// 只是先看时间窗口里两类日志各有多少，再挑便宜的写法。
@@ -931,6 +952,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
         "dedup_s.app_type",
         &ds_source,
     );
+    let input_match = session_proxy_input_match_sql("dedup_p", "dedup_s", &ds_source);
     Ok(format!(
         "{log_alias}.rowid NOT IN (
             SELECT dedup_s.rowid
@@ -941,7 +963,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
                      CASE WHEN dedup_p.app_type = 'claude-desktop' THEN 'claude' ELSE dedup_p.app_type END
                  )
              AND {ds_source} IN ({DEDUP_SESSION_SOURCES_SQL})
-             AND dedup_s.input_tokens = dedup_p.input_tokens
+             AND {input_match}
              AND dedup_s.output_tokens = dedup_p.output_tokens
              AND dedup_s.cache_read_tokens = dedup_p.cache_read_tokens
              AND dedup_s.created_at BETWEEN
@@ -951,7 +973,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
                  dedup_p.cache_creation_tokens = dedup_s.cache_creation_tokens
                  OR (
                      dedup_s.cache_creation_tokens = 0
-                     AND {ds_source} IN ('codex_session', 'gemini_session', 'opencode_session')
+                     AND {ds_source} IN ('codex_session', 'gemini_session', 'opencode_session', 'pi_session')
                  )
                  OR (
                      dedup_p.cache_creation_tokens = 0
@@ -1094,7 +1116,13 @@ static MATCHING_PROXY_USAGE_LOG_SQL: LazyLock<String> = LazyLock::new(|| {
               AND {app_type_match}
               AND l.status_code >= 200
               AND l.status_code < 300
-              AND l.input_tokens = ?3
+              AND (
+                  l.input_tokens = ?3
+                  OR (
+                      ?11 = 'pi_session'
+                      AND l.input_tokens = ?3 + ?5 + ?6
+                  )
+              )
               AND l.output_tokens = ?4
               AND l.cache_read_tokens = ?5
               AND (
@@ -1117,7 +1145,8 @@ pub(crate) fn has_matching_proxy_usage_log(
     key: &DedupKey,
 ) -> Result<bool, AppError> {
     let allow_missing_cache_creation =
-        matches!(key.app_type, "codex" | "gemini" | "opencode") && key.cache_creation_tokens == 0;
+        matches!(key.app_type, "codex" | "gemini" | "opencode" | "pi")
+            && key.cache_creation_tokens == 0;
     let allow_legacy_proxy_cache_creation = key.app_type == "codex";
 
     conn.prepare_cached(&MATCHING_PROXY_USAGE_LOG_SQL)

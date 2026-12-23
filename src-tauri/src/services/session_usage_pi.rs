@@ -161,6 +161,9 @@ struct PiUsageRecord {
     error_message: Option<String>,
     created_at: i64,
     session_id: String,
+    /// 归因到一次具体请求（assistant / model_usage）。工具结果、压缩摘要、分支摘要没有
+    /// 上游模型名，和代理行对不上，不做跨源去重。
+    attributed: bool,
 }
 
 #[derive(Debug)]
@@ -1241,6 +1244,7 @@ fn parse_usage_record(
         error_message,
         created_at,
         session_id: session_id.to_string(),
+        attributed,
     })
 }
 
@@ -1456,6 +1460,51 @@ fn pi_ledger_error(flavor: &Flavor, action: &str, error: rusqlite::Error) -> App
     ))
 }
 
+/// 把一个请求记进 Pi 的去重台账。已经记过时是空操作。
+fn write_pi_dedup_ledger(
+    conn: &rusqlite::Connection,
+    flavor: &Flavor,
+    record: &PiUsageRecord,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO session_usage_dedup
+         (data_source, request_id, semantic_id, has_entry_id)
+         VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![
+            flavor.data_source,
+            record.request_id,
+            record.semantic_id,
+            i64::from(record.has_entry_id),
+        ],
+    )
+    .map_err(|error| pi_ledger_error(flavor, "写入", error))?;
+    Ok(())
+}
+
+/// 这次请求是不是已经由本地路由代理记过一行（`data_source = 'proxy'`）。
+///
+/// 只在 Pi 开了路由模式时才会有这样的行；命中就说明会话日志这份是重复的。输入口径
+/// 见 [`session_proxy_input_match_sql`]：代理行可能是含缓存的总量，也可能是 fresh。
+fn pi_proxy_already_recorded(
+    conn: &rusqlite::Connection,
+    flavor: &Flavor,
+    record: &PiUsageRecord,
+) -> Result<bool, AppError> {
+    crate::services::usage_stats::has_matching_proxy_usage_log(
+        conn,
+        &crate::services::usage_stats::DedupKey {
+            app_type: flavor.app_type,
+            data_source: flavor.data_source,
+            model: &record.model,
+            input_tokens: record.input_tokens,
+            output_tokens: record.output_tokens,
+            cache_read_tokens: record.cache_read_tokens,
+            cache_creation_tokens: record.cache_write_tokens,
+            created_at: record.created_at,
+        },
+    )
+}
+
 /// Ledger lookup for an already imported request: `Some(true)` when its
 /// request ID is known, `Some(false)` when only its semantic ID is.
 fn pi_record_seen(
@@ -1551,18 +1600,14 @@ fn insert_pi_record(
             },
         );
     }
-    conn.execute(
-        "INSERT OR IGNORE INTO session_usage_dedup
-         (data_source, request_id, semantic_id, has_entry_id)
-         VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![
-            flavor.data_source,
-            record.request_id,
-            record.semantic_id,
-            i64::from(record.has_entry_id),
-        ],
-    )
-    .map_err(|error| pi_ledger_error(flavor, "写入", error))?;
+    // 经本地路由转发的请求已经由代理记过一行：会话日志再记一遍就是双算（用量翻倍、
+    // 估算速度顶掉精确速度）。命中时仍然写去重台账，之后再扫这份会话也不会反复尝试。
+    // 只对归因到具体请求的记录做（工具结果、压缩摘要没有上游模型，对不上）。
+    if record.attributed && pi_proxy_already_recorded(conn, flavor, record)? {
+        write_pi_dedup_ledger(conn, flavor, record)?;
+        return Ok(PiRecordOutcome::Skipped);
+    }
+    write_pi_dedup_ledger(conn, flavor, record)?;
 
     let usage = TokenUsage {
         input_tokens: record.input_tokens,
@@ -2801,6 +2846,82 @@ mod tests {
             sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
             2
         );
+        Ok(())
+    }
+
+    /// 路由模式下代理已经逐请求记过账：会话日志这份要跳过，不能双算。
+    #[test]
+    fn requests_already_recorded_by_the_route_proxy_are_not_imported_again() -> Result<(), AppError>
+    {
+        // 每个场景一条会话记录 + 一条代理行；第三条（压缩摘要）没有代理行。
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = session_path(temp.path(), "routed");
+        let total_input_direct = assistant_line("total-input", "2023-11-14T22:13:21Z", 10);
+        let fresh_input_direct = assistant_line("fresh-input", "2023-11-14T22:13:31Z", 20);
+        let compaction = r#"{"type":"compaction","id":"compact","parentId":null,"timestamp":"2023-11-14T22:13:41Z","summary":"summary","usage":{"input":11,"output":12,"cacheRead":2,"cacheWrite":3,"totalTokens":28,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}"#;
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"session-routed","timestamp":"2023-11-14T22:13:20Z","cwd":"/work"}"#,
+                &total_input_direct,
+                &fresh_input_direct,
+                compaction,
+            ],
+        );
+
+        let db = Database::memory()?;
+        {
+            let conn = lock_conn!(db.conn);
+            // 代理行按 OpenAI 兼容上游的总量口径存：10 fresh + 5 读 + 2 写 = 17
+            for (request_id, created_at, input_tokens, cache_read, cache_write) in [
+                ("proxy-total", 1_700_000_001, 17, 5, 2),
+                ("proxy-fresh", 1_700_000_011, 20, 5, 2),
+            ] {
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model, request_model,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        total_cost_usd, latency_ms, first_token_ms, status_code, created_at,
+                        data_source, input_token_semantics
+                    ) VALUES (?1, 'relay', 'pi', 'fixture-model', 'fixture-model',
+                        ?2, 2, ?3, ?4, '0', 900, 300, 200, ?5, 'proxy', ?6)",
+                    rusqlite::params![
+                        request_id,
+                        input_tokens,
+                        cache_read,
+                        cache_write,
+                        created_at,
+                        INPUT_TOKEN_SEMANTICS_FRESH,
+                    ],
+                )?;
+            }
+        }
+
+        let result = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        // 只有归因不到请求的压缩摘要入库；两条已经由代理记过的都跳过
+        assert_eq!((result.imported, result.skipped), (1, 2));
+
+        {
+            let conn = lock_conn!(db.conn);
+            let models: Vec<String> = conn
+                .prepare("SELECT model FROM proxy_request_logs WHERE data_source = 'pi_session'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            assert_eq!(models, vec![UNKNOWN_MODEL.to_string()]);
+            // 跳过时也记台账：下次扫描不再重复查询
+            let ledger: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM session_usage_dedup WHERE data_source = 'pi_session'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(ledger, 3);
+        }
+
+        // 再扫一遍：台账命中，不会把刚才跳过的补回来
+        let again = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert_eq!(again.imported, 0);
+
         Ok(())
     }
 
