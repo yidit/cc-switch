@@ -38,9 +38,18 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
 /// 「含缓存」的 app（codex / gemini / grokbuild / agy）不允许覆盖成 `false`：
 /// 它们的解析器读的就是上游原值，改成 fresh 口径会让缓存少扣一次、多计费。
 /// 这种标记只可能来自旧数据或同步进来的 meta，表单本身不暴露。
+///
+/// Pi 例外：它的每一条供应商行各写一种协议（`api`），同一份 `app_type` 下两种口径
+/// 并存——`openai-completions` / `openai-responses` / `google-generative-ai` 的
+/// `input_tokens` 含缓存，`anthropic-messages` 是 fresh。所以按该行自己的 `api` 判断，
+/// 也**不能**把 `"pi"` 塞进 [`crate::services::sql_helpers::CACHE_INCLUSIVE_APP_TYPES`]：
+/// 那份清单还喂给会话导入的计价，而 Pi 会话行存的一律是 fresh 输入。
 pub(crate) fn input_includes_cache(provider: &Provider, app_type: &str) -> bool {
     if crate::services::sql_helpers::is_cache_inclusive_app(app_type) {
         return true;
+    }
+    if app_type == "pi" {
+        return crate::live::project::pi::provider_api(provider) != "anthropic-messages";
     }
     provider
         .meta
@@ -1426,6 +1435,55 @@ mod tests {
         assert!(super::input_includes_cache(&provider, "claude"));
         // 覆盖不适用于含缓存的 app
         assert!(super::input_includes_cache(&provider, "codex"));
+    }
+
+    /// Pi 的行各有协议：OpenAI / Gemini 家族的 `input_tokens` 含缓存，
+    /// `anthropic-messages` 是 fresh；meta 上的旧标记不能覆盖这个判断。
+    #[test]
+    fn pi_follows_the_row_api_instead_of_the_provider_flag() {
+        let provider_with_api = |api: Option<&str>, meta: Option<bool>| {
+            let mut node = json!({});
+            if let Some(api) = api {
+                node["api"] = json!(api);
+            }
+            let mut provider = Provider::with_id("p".to_string(), "P".to_string(), node, None);
+            if let Some(flag) = meta {
+                provider.meta = Some(ProviderMeta {
+                    input_tokens_include_cache: Some(flag),
+                    ..ProviderMeta::default()
+                });
+            }
+            provider
+        };
+
+        for api in [
+            "openai-completions",
+            "openai-responses",
+            "google-generative-ai",
+        ] {
+            for meta in [None, Some(false)] {
+                assert!(
+                    super::input_includes_cache(&provider_with_api(Some(api), meta), "pi"),
+                    "{api} 的输入含缓存"
+                );
+            }
+        }
+        for meta in [None, Some(true)] {
+            assert!(
+                !super::input_includes_cache(
+                    &provider_with_api(Some("anthropic-messages"), meta),
+                    "pi"
+                ),
+                "anthropic-messages 的输入是 fresh"
+            );
+        }
+        // 没写 api 时按 Pi 的默认协议（openai-completions）判断
+        assert!(super::input_includes_cache(
+            &provider_with_api(None, None),
+            "pi"
+        ));
+        // 会话导入行（fresh）走的是 CostCalculator，不受这里影响：pi 不在含缓存清单里
+        assert!(!crate::services::sql_helpers::is_cache_inclusive_app("pi"));
     }
 
     #[test]
