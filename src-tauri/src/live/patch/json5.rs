@@ -135,17 +135,19 @@ fn apply_ops(path: &Path, doc: &mut Value, ops: &[Json5Op]) -> Result<(), LiveWr
             }
             Json5Op::UpsertArrayEntries(key_path, entries) => {
                 let list = ensure_array_mut(path, doc, key_path)?;
-                let ids: Vec<&str> = entries
-                    .iter()
-                    .filter_map(|entry| entry.get("id").and_then(Value::as_str))
-                    .collect();
-                list.retain(|entry| {
-                    entry
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .is_none_or(|id| !ids.contains(&id))
-                });
-                list.extend(entries.iter().cloned());
+                for entry in entries {
+                    let id = entry.get("id").and_then(Value::as_str);
+                    // 同 id 的已有条目原位替换（保留位置，JsoncDocument 只重写变了的值）；
+                    // 没有就追加到末尾。
+                    let existing = id.and_then(|id| {
+                        list.iter_mut()
+                            .find(|current| current.get("id").and_then(Value::as_str) == Some(id))
+                    });
+                    match existing {
+                        Some(current) => *current = entry.clone(),
+                        None => list.push(entry.clone()),
+                    }
+                }
             }
             Json5Op::InsertArrayEntries(key_path, entries) => {
                 let list = ensure_array_mut(path, doc, key_path)?;
@@ -343,12 +345,14 @@ mod tests {
         assert!(apply(&patch, &edited).contains("https://relay.test/v1"));
         // 用户在外面改过：保留现值
         assert!(apply(&patch, MODELS).contains("https://relay.test/v1"));
-        let changed = edited.replace("https://relay.test/v1", "https://user.test");
-        assert!(apply(&patch, &changed).contains("https://user.test"));
+        let changed = edited.replace("http://127.0.0.1:15721/pi", "https://user.test");
+        let out = apply(&patch, &changed);
+        assert!(out.contains("https://user.test"), "{out}");
+        assert!(!out.contains("http://127.0.0.1:15721/pi"), "{out}");
     }
 
     #[test]
-    fn upserts_stack_models_by_id_and_appends_them_last() {
+    fn upserts_stack_models_by_id_in_place_and_appends_new_ones_last() {
         let patch = Json5Patch {
             ops: vec![Json5Op::UpsertArrayEntries(
                 KeyPath::new(&["providers", "relay", "models"]),
@@ -365,6 +369,25 @@ mod tests {
         assert_eq!(models[0]["id"], "model-a");
         assert_eq!(models[0]["name"], "A2");
         assert_eq!(models[1]["id"], "ccs-kimi--k3");
+
+        // 再把 model-a 的显示名改回去、加一个新的聚合模型：已有条目不动位置，新的追加在末尾
+        let patch = Json5Patch {
+            ops: vec![Json5Op::UpsertArrayEntries(
+                KeyPath::new(&["providers", "relay", "models"]),
+                vec![
+                    json!({ "id": "model-a", "name": "A" }),
+                    json!({ "id": "ccs-glm--5", "name": "GLM 5（GLM）" }),
+                ],
+            )],
+        };
+        let value: Value = json5::from_str(&apply(&patch, &out)).expect("json5");
+        let models = value["providers"]["relay"]["models"].as_array().unwrap();
+        let ids: Vec<&str> = models
+            .iter()
+            .map(|model| model["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["model-a", "ccs-kimi--k3", "ccs-glm--5"]);
+        assert_eq!(models[0]["name"], "A");
     }
 
     #[test]

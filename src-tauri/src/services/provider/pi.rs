@@ -423,6 +423,7 @@ mod tests {
     use crate::database::Database;
     use crate::pi_config::test_support::TestAgentDir;
     use crate::provider::ProviderMeta;
+    use crate::test_support::TestHome;
     use serde_json::json;
     use serial_test::serial;
     use std::fs;
@@ -1012,6 +1013,7 @@ mod tests {
     #[test]
     #[serial]
     fn editing_the_routed_provider_rewrites_the_proxy_contract() {
+        let _home = TestHome::new();
         let _agent = TestAgentDir::new();
         let state = state();
         // 进入路由会启动本地代理（`TcpListener::bind`），要 tokio 运行时；端口用临时端口。
@@ -1023,6 +1025,10 @@ mod tests {
         });
         let original = input("model-a");
         ProviderService::add(&state, AppType::Pi, original.clone(), true).expect("add provider");
+        state
+            .db
+            .set_current_provider(&AppType::Pi, "cc-switch-test")
+            .expect("current provider");
         runtime
             .block_on(crate::mode::controller::enter(&state, &AppType::Pi, false))
             .expect("enter routing");

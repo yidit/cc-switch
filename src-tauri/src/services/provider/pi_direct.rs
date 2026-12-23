@@ -184,10 +184,17 @@ mod tests {
     use crate::mode::state::op;
     use crate::mode::state::PiProviderOverlay;
     use crate::pi_config::test_support::TestAgentDir;
+    use crate::test_support::TestHome;
     use serde_json::json;
     use serial_test::serial;
     use std::fs;
     use std::sync::Arc;
+
+    /// 每个用例独立的 home：`DeviceStore::for_device()` 落在 `~/.cc-switch`，nextest 每个用例
+    /// 一个进程，共用真实 home 时 live-state.json 会互相覆盖、并发锁文件（Windows 上文件被占）。
+    fn home() -> TestHome {
+        TestHome::new()
+    }
 
     fn state() -> crate::store::AppState {
         crate::store::AppState::new(Arc::new(
@@ -219,6 +226,7 @@ mod tests {
     #[test]
     #[serial]
     fn entering_proxy_rewrites_only_the_route_provider() {
+        let _home = home();
         let _agent = TestAgentDir::new();
         let state = state();
         let path = seed_models(MODELS);
@@ -254,6 +262,7 @@ mod tests {
     #[test]
     #[serial]
     fn leaving_proxy_restores_only_values_cc_switch_wrote() {
+        let _home = home();
         let _agent = TestAgentDir::new();
         let state = state();
         let path = seed_models(MODELS);
@@ -283,6 +292,7 @@ mod tests {
     #[test]
     #[serial]
     fn external_edits_survive_leaving_proxy() {
+        let _home = home();
         let _agent = TestAgentDir::new();
         let state = state();
         let path = seed_models(MODELS);
@@ -318,6 +328,7 @@ mod tests {
     #[test]
     #[serial]
     fn stack_models_are_appended_and_removed_with_the_contract() {
+        let _home = home();
         let _agent = TestAgentDir::new();
         let state = state();
         let path = seed_models(MODELS);
@@ -369,6 +380,7 @@ mod tests {
     #[test]
     #[serial]
     fn a_missing_provider_is_reported_instead_of_clearing_the_file() {
+        let _home = home();
         let _agent = TestAgentDir::new();
         let state = state();
         let path = seed_models(MODELS);
@@ -392,6 +404,7 @@ mod tests {
     #[test]
     #[serial]
     fn an_oauth_provider_is_rejected_as_a_route() {
+        let _home = home();
         let _agent = TestAgentDir::new();
         let state = state();
         let path = seed_models(r#"{"providers": {"anthropic": {"baseUrl": "https://a.test"}}}"#);
@@ -416,6 +429,7 @@ mod tests {
     #[serial]
     fn the_overlay_round_trips_through_the_state_file() {
         use crate::mode::state::PiOverlay as Overlay;
+        let _home = home();
         let _agent = TestAgentDir::new();
         let store = crate::live::engine::DeviceStore::for_device();
         let mut overlay = Overlay::default();
@@ -447,6 +461,7 @@ mod tests {
     #[test]
     #[serial]
     fn a_provider_missing_from_an_empty_file_is_created_from_the_row() {
+        let _home = home();
         let _agent = TestAgentDir::new();
         let state = state();
         let path = seed_models("");
