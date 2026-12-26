@@ -136,6 +136,45 @@ describe("useModeActions", () => {
     expect(client.getQueryState(quotaKey)?.isInvalidated).toBe(false);
     client.clear();
   });
+
+  it("attaches desktop restart action and hint when Codex enters route mode", async () => {
+    server.use(
+      http.post("http://tauri.local/set_proxy_takeover_for_app", () =>
+        HttpResponse.json(null),
+      ),
+      http.post("http://tauri.local/get_desktop_app_status", () =>
+        HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: false,
+          displayName: "Codex",
+        }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useModeActions("codex"), { wrapper });
+
+    await act(async () => {
+      await result.current.enter("route", "p1", "Provider 1");
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect(toast.success).toHaveBeenNthCalledWith(
+      2,
+      "mode.toast.enteredRoute",
+      expect.objectContaining({
+        description: "mode.toast.restartHint",
+        action: expect.objectContaining({
+          label: "appPage.desktopApp.restartApp",
+        }),
+      }),
+    );
+    client.clear();
+  });
 });
 
 // Pi 只在启动时读 models.json：进入路由 / 聚合、退出路由都要提示重启。
