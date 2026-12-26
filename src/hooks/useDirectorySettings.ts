@@ -12,6 +12,7 @@ import {
 } from "@/config/directoryApps";
 import { qoderEdition } from "@/config/qoder";
 import { workbuddyEdition } from "@/config/workbuddy";
+import { APP_CONFIG_DIR_NAME } from "@/config/constants";
 import type { SettingsFormState } from "./useSettingsForm";
 
 type DirectoryKey = "appConfig" | DirectoryAppId;
@@ -105,7 +106,7 @@ function loadInitialDirectorySnapshot(): Promise<DirectoryLoadSnapshot> {
 const computeDefaultAppConfigDir = async (): Promise<string | undefined> => {
   try {
     const home = await getHomeDir();
-    return joinHomePath(home, ".cc-switch");
+    return joinHomePath(home, APP_CONFIG_DIR_NAME);
   } catch (error) {
     console.error(
       "[useDirectorySettings] Failed to resolve default app config dir",
@@ -228,7 +229,7 @@ export function useDirectorySettings({
         const defaults = emptyDirectories();
         const resolved = emptyDirectories();
         defaults.appConfig =
-          home !== undefined ? joinHomePath(home, ".cc-switch") : "";
+          home !== undefined ? joinHomePath(home, APP_CONFIG_DIR_NAME) : "";
         resolved.appConfig = normalizedOverride ?? defaults.appConfig;
         DIRECTORY_APPS.forEach(({ app }, i) => {
           defaults[app] =

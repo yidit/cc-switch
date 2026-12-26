@@ -64,7 +64,7 @@ pub(crate) fn in_isolated_process(test_name: &str) -> bool {
     // Poisoning a process-wide lock must not race unrelated tests in the same
     // binary. Give the child an isolated home as well as isolated static locks.
     let home = tempfile::tempdir().unwrap();
-    let config = home.path().join(".cc-switch");
+    let config = home.path().join(crate::config::APP_CONFIG_DIR_NAME);
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("cc-switch.db"), []).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())

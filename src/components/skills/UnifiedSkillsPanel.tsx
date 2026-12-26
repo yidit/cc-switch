@@ -97,8 +97,9 @@ import { describeRepoFailures } from "./repoFailures";
 import { repoWebUrl } from "./repoUrl";
 import type { ZipSkippedSkill } from "@/lib/api/skills";
 import { APP_IDS_WITH } from "@/config/appSpecs";
+import { APP_CONFIG_DIR_NAME } from "@/config/constants";
 
-const BACKUP_DIR = "~/.cc-switch/skill-backups";
+const BACKUP_DIR = `~/${APP_CONFIG_DIR_NAME}/skill-backups`;
 
 // 表格最小宽度 = 勾选框 + 名称栏保底 + 每个应用一列（MatrixCell 的 w-9）+ 行尾「⋯」（w-10）+ 左右内边距
 const NAME_MIN_WIDTH = 240;

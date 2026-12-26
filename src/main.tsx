@@ -28,6 +28,7 @@ import {
 import { notifyBackgroundTaskFailed } from "@/lib/backgroundTaskNotice";
 import { initializeWindowActivity } from "@/lib/windowActivity";
 import { initializeInputModality } from "@/lib/inputModality";
+import { APP_CONFIG_DIR_NAME } from "@/config/constants";
 import { initializeInterfacePrefs } from "@/lib/interfacePrefs";
 import { disableContextMenu } from "@/lib/disableContextMenu";
 
@@ -61,7 +62,7 @@ interface ConfigLoadErrorPayload {
 async function handleConfigLoadError(
   payload: ConfigLoadErrorPayload | null,
 ): Promise<void> {
-  const path = payload?.path ?? "~/.cc-switch/cc-switch.db";
+  const path = payload?.path ?? `~/${APP_CONFIG_DIR_NAME}/cc-switch.db`;
   const detail = payload?.error ?? "Unknown error";
 
   await message(

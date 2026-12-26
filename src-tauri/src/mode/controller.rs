@@ -2341,8 +2341,8 @@ async fn drain_legacy_backup(state: &AppState, app: &AppType) -> bool {
             return false;
         }
     };
-    let dir = crate::config::get_home_dir()
-        .join(".cc-switch")
+    // 设备目录与默认目录同名（测试版带预览后缀），不能用正式版的 `.cc-switch`。
+    let dir = crate::config::get_default_app_config_dir()
         .join("backups")
         .join("proxy-live-backup");
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");

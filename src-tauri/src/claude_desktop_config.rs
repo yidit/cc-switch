@@ -1876,7 +1876,7 @@ mod tests {
                 .join("Application Support")
                 .join("Claude-3p"),
         );
-        paths.device = DeviceStore::at(home.join(".cc-switch"));
+        paths.device = DeviceStore::at(home.join(crate::config::APP_CONFIG_DIR_NAME));
         paths
     }
 

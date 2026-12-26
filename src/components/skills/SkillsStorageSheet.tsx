@@ -16,6 +16,7 @@ import { shortenHomePath } from "@/components/sessions/utils";
 import { skillsApi } from "@/lib/api/skills";
 import type { Settings, SkillStorageLocation, SkillSyncMethod } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { APP_CONFIG_DIR_NAME } from "@/config/constants";
 import { useSkillsResync } from "./useSkillsResync";
 
 interface SkillsStorageSheetProps {
@@ -23,7 +24,7 @@ interface SkillsStorageSheetProps {
   onOpenChange: (open: boolean) => void;
 }
 
-const DEFAULT_CC_SWITCH_DIR = "~/.cc-switch/skills";
+const DEFAULT_CC_SWITCH_DIR = `~/${APP_CONFIG_DIR_NAME}/skills`;
 const UNIFIED_DIR = "~/.agents/skills";
 
 /** 和后端 SyncMethod（auto / symlink / copy）一一对应。 */

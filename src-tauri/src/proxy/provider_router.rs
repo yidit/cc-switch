@@ -575,8 +575,12 @@ mod tests {
             ["account", "fallback"]
         );
 
-        let writer =
-            rusqlite::Connection::open(home.path().join(".cc-switch/cc-switch.db")).unwrap();
+        let writer = rusqlite::Connection::open(
+            home.path()
+                .join(crate::config::APP_CONFIG_DIR_NAME)
+                .join("cc-switch.db"),
+        )
+        .unwrap();
         writer.execute(
             "UPDATE providers SET settings_config = json_remove(settings_config, '$.auth.OPENAI_API_KEY')
              WHERE app_type = 'codex' AND id = 'account'",

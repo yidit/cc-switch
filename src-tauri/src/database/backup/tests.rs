@@ -10,7 +10,11 @@ use serial_test::serial;
 async fn wal_import_and_restore_keep_pragmas_and_invalidate_cached_reads() {
     use crate::app_config::AppType;
     let home = TestHomeGuard::new();
-    let db_path = home.temp_dir.path().join(".cc-switch/cc-switch.db");
+    let db_path = home
+        .temp_dir
+        .path()
+        .join(crate::config::APP_CONFIG_DIR_NAME)
+        .join("cc-switch.db");
     // Real databases may use a non-default page size. Backup into a WAL DB
     // must align the disposable source first, otherwise SQLite returns READONLY.
     Connection::open(&db_path)
@@ -132,7 +136,7 @@ impl TestHomeGuard {
         // Prevent the Windows legacy-HOME fallback without mutating HOME:
         // an existing default DB keeps get_app_config_dir() anchored under
         // CC_SWITCH_TEST_HOME and makes import exercise its safety backup.
-        let config_dir = temp_dir.path().join(".cc-switch");
+        let config_dir = temp_dir.path().join(crate::config::APP_CONFIG_DIR_NAME);
         std::fs::create_dir_all(&config_dir).expect("create isolated config directory");
         std::fs::File::create(config_dir.join("cc-switch.db"))
             .expect("create isolated database sentinel");
@@ -2630,5 +2634,81 @@ fn maintenance_prunes_logs_even_when_backup_destination_is_invalid() -> Result<(
     let rollups: i64 =
         conn.query_row("SELECT COUNT(*) FROM usage_daily_rollups", [], |r| r.get(0))?;
     assert_eq!((logs, rollups), (0, 1));
+    Ok(())
+}
+
+/// 正式版导出的 SQL（schema v31，没有 `pi` 代理配置行）必须能被测试版数据库导入，
+/// 导入时自动迁移到当前版本并补齐 `pi` 行，供应商与设置数据原样保留。
+///
+/// 这条测试守住「保留从普通版本导出的配置文件导入功能」：测试版与正式版目录隔离后，
+/// 用户把正式版导出的 .sql 导入测试版仍要能成功。
+#[test]
+#[serial]
+fn import_still_accepts_a_stable_version_v31_export() -> Result<(), AppError> {
+    let _test_home = TestHomeGuard::new();
+
+    // 构造一份正式版 v4.0.62 的数据库：schema v31，`proxy_config` 的 CHECK 里没有 pi，
+    // 也没有 pi 行；带一条正式版里的供应商数据。
+    let stable = Database::memory()?;
+    {
+        let conn = crate::database::lock_conn!(stable.conn);
+        let ddl: String = conn.query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'proxy_config'",
+            [],
+            |row| row.get(0),
+        )?;
+        conn.execute("DELETE FROM proxy_config WHERE app_type = 'pi'", [])?;
+        conn.execute("ALTER TABLE proxy_config RENAME TO proxy_config_old", [])?;
+        conn.execute(&ddl.replace(",'pi'", ""), [])?;
+        conn.execute(
+            "INSERT INTO proxy_config SELECT * FROM proxy_config_old",
+            [],
+        )?;
+        conn.execute("DROP TABLE proxy_config_old", [])?;
+        conn.execute(
+            "UPDATE proxy_config SET auto_failover_enabled = 1, max_retries = 7 WHERE app_type = 'claude'",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config, meta, is_current)
+                 VALUES ('stable-provider', 'claude', 'Stable Provider', '{\"anthropicApiKey\":\"sk-stable\"}', '{}', 1)",
+            [],
+        )?;
+        crate::database::Database::set_user_version(&conn, 31)?;
+    }
+    let exported = stable.export_sql_string()?;
+    assert!(
+        exported.contains("user_version: 31"),
+        "fixture should be a v31 export"
+    );
+
+    // 导入测试版数据库：测试版是 v32，需要自动迁移。
+    let target = Database::memory()?;
+    target.import_sql_string(&exported)?;
+
+    let conn = crate::database::lock_conn!(target.conn);
+    assert_eq!(
+        crate::database::Database::get_user_version(&conn)?,
+        crate::database::SCHEMA_VERSION
+    );
+    let pi: (i64, i64) = conn.query_row(
+        "SELECT enabled, auto_failover_enabled FROM proxy_config WHERE app_type = 'pi'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(pi, (0, 0), "导入后应补齐 pi 代理配置行");
+    let claude: (i64, i64) = conn.query_row(
+        "SELECT auto_failover_enabled, max_retries FROM proxy_config WHERE app_type = 'claude'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(claude, (1, 7), "原有配置值应保留");
+    let (name, config): (String, String) = conn.query_row(
+        "SELECT name, settings_config FROM providers WHERE id = 'stable-provider'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(name, "Stable Provider");
+    assert_eq!(config, "{\"anthropicApiKey\":\"sk-stable\"}");
     Ok(())
 }

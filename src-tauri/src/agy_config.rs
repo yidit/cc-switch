@@ -1596,7 +1596,7 @@ mod integration_tests {
             0o600
         );
         for file in walk(home.path()) {
-            if file.starts_with(crate::config::get_home_dir().join(".cc-switch")) {
+            if file.starts_with(crate::config::get_default_app_config_dir()) {
                 continue;
             }
             let text = fs::read(&file).unwrap_or_default();

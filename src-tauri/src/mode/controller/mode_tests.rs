@@ -885,7 +885,12 @@ async fn startup_moves_legacy_takeover_state_over_to_the_modes() {
                 .is_none(),
             "the old version would replay a leftover backup row after a downgrade"
         );
-        let drained = home.dir.path().join(".cc-switch/backups/proxy-live-backup");
+        let drained = home
+            .dir
+            .path()
+            .join(crate::config::APP_CONFIG_DIR_NAME)
+            .join("backups")
+            .join("proxy-live-backup");
         assert_eq!(
             fs::read_dir(&drained).unwrap().count(),
             1,

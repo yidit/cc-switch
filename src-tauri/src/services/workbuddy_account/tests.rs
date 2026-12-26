@@ -2465,7 +2465,7 @@ fn quota_context_uses_each_editions_own_discovery_and_running_state() {
 #[serial_test::serial]
 fn system_manager_picks_up_runtime_per_edition_dir_overrides() {
     let home = crate::test_support::TestHome::new();
-    let app_data = home.path().join(".cc-switch");
+    let app_data = home.path().join(crate::config::APP_CONFIG_DIR_NAME);
     std::fs::create_dir_all(&app_data).unwrap();
     let prev = crate::settings::get_settings();
 

@@ -88,7 +88,9 @@ pub use codex_config::{
     read_codex_live_settings, write_codex_live_atomic,
 };
 pub use commands::*;
-pub use config::{get_claude_mcp_path, get_claude_settings_path, read_json_file};
+pub use config::{
+    get_claude_mcp_path, get_claude_settings_path, read_json_file, APP_CONFIG_DIR_NAME,
+};
 pub use database::{Database, Profile};
 pub use deeplink::{import_provider_from_deeplink, parse_deeplink_url};
 pub use error::AppError;

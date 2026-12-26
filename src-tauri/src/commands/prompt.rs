@@ -324,7 +324,7 @@ mod tests {
     fn prepare_prompt_folder_honors_settings_override_and_preserves_existing_files() {
         let home = TestHome::new();
         let override_dir = home.path().join("custom-claude-dir");
-        let app_config_dir = home.path().join(".cc-switch");
+        let app_config_dir = home.path().join(crate::config::APP_CONFIG_DIR_NAME);
         std::fs::create_dir_all(&app_config_dir).unwrap();
         std::fs::write(
             app_config_dir.join("settings.json"),

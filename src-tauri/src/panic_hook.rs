@@ -1,6 +1,6 @@
 //! Panic Hook 模块
 //!
-//! 在应用崩溃时捕获 panic 信息并记录到 `<app_config_dir>/crash.log` 文件中（默认 `~/.cc-switch/crash.log`）。
+//! 在应用崩溃时捕获 panic 信息并记录到 `<app_config_dir>/crash.log` 文件中（默认 `~/.cc-switch-preview/crash.log`）。
 //! 便于用户和开发者诊断闪退问题。
 
 use crate::sync_utils::MutexExt;
@@ -24,7 +24,9 @@ pub fn init_app_config_dir(dir: PathBuf) {
 
 /// 获取默认应用配置目录（不会 panic）
 fn default_app_config_dir() -> PathBuf {
-    crate::config::get_home_dir().join(".cc-switch")
+    // 与正式版隔离：默认目录由 config 模块统一给出带预览后缀的路径，
+    // 不在 panic hook 里另行拼 `.cc-switch`，否则日志会落进正式版目录。
+    crate::config::get_default_app_config_dir()
 }
 
 /// 获取应用配置目录（优先使用初始化时写入的值；不会 panic）
@@ -247,7 +249,10 @@ mod tests {
     fn test_crash_log_path() {
         let path = get_crash_log_path();
         assert!(path.ends_with("crash.log"));
-        assert!(path.to_string_lossy().contains(".cc-switch"));
+        // 测试版的崩溃日志必须落在带预览后缀的目录里，而不是正式版的 `.cc-switch`。
+        assert!(path
+            .to_string_lossy()
+            .contains(crate::config::APP_CONFIG_DIR_NAME));
     }
 
     #[test]

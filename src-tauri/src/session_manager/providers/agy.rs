@@ -3686,7 +3686,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let default_t3 = home.path().join(".t3");
         let custom_t3 = home.path().join("custom-t3");
-        let key_profiles = home.path().join(".cc-switch/agy");
+        let key_profiles = home
+            .path()
+            .join(crate::config::APP_CONFIG_DIR_NAME)
+            .join("agy");
         let key_profile = key_profiles.join("relay");
         let userdata_inst_b = default_t3.join("userdata/providers/antigravity/inst-b");
         let userdata_inst_a = default_t3.join("userdata/providers/antigravity/inst-a");

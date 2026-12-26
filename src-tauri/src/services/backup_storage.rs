@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use serde::Serialize;
 
 use crate::codex_history_migration;
-use crate::config::{get_app_config_dir, get_home_dir};
+use crate::config::{get_app_config_dir, get_default_app_config_dir};
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::DeviceStore;
@@ -51,7 +51,8 @@ fn categories() -> Vec<Category> {
     let app_dir = get_app_config_dir();
     let app_backups = app_dir.join("backups");
     // 写入引擎与旧版接管备份按设备目录落盘（不受 app_config_dir 覆盖影响）。
-    let device_backups = get_home_dir().join(".cc-switch").join("backups");
+    // 设备目录与默认目录同名（测试版带预览后缀），不能用正式版的 `.cc-switch`。
+    let device_backups = crate::config::get_default_app_config_dir().join("backups");
     let env_backups = crate::services::env_manager::backup_dir();
 
     let whole = |id, dir| Category {

@@ -419,7 +419,7 @@
     },
     "unifyCodexHistory": {
       "title": "Einheitlicher Codex-Sitzungsverlauf",
-      "message": "Wenn aktiviert, läuft das offizielle Abonnement unter der gemeinsamen Anbieter-ID „custom“. Offizielle und Drittanbieter-Sitzungen bilden damit eine Gruppe: Wenn Sie zwischen offiziellem Abonnement und Drittanbietern wechseln, verwenden alte Sitzungen beider Seiten den neu gewählten Anbieter.\n\nSie können auch Ihre vorhandenen offiziellen Sitzungen migrieren; in diesem Fall verschiebt CC Switch bei jedem Start außerdem alle zurückgebliebenen offiziellen Sitzungen (zuvor wird in ~/.cc-switch/backups gesichert; beim Deaktivieren können Sie sie wiederherstellen). Nicht migrierte Sitzungen verwenden beim Fortsetzen weiterhin das offizielle Abonnement. Starten Sie Codex nach der Migration neu.\n\nHinweis: Das Fortsetzen einer alten Sitzung über Anbietergrenzen hinweg kann fehlschlagen, weil das andere Backend den verschlüsselten encrypted_content des Reasonings nicht entschlüsseln kann.",
+      "message": "Wenn aktiviert, läuft das offizielle Abonnement unter der gemeinsamen Anbieter-ID „custom“. Offizielle und Drittanbieter-Sitzungen bilden damit eine Gruppe: Wenn Sie zwischen offiziellem Abonnement und Drittanbietern wechseln, verwenden alte Sitzungen beider Seiten den neu gewählten Anbieter.\n\nSie können auch Ihre vorhandenen offiziellen Sitzungen migrieren; in diesem Fall verschiebt CC Switch bei jedem Start außerdem alle zurückgebliebenen offiziellen Sitzungen (zuvor wird in ~/.cc-switch-preview/backups gesichert; beim Deaktivieren können Sie sie wiederherstellen). Nicht migrierte Sitzungen verwenden beim Fortsetzen weiterhin das offizielle Abonnement. Starten Sie Codex nach der Migration neu.\n\nHinweis: Das Fortsetzen einer alten Sitzung über Anbietergrenzen hinweg kann fehlschlagen, weil das andere Backend den verschlüsselten encrypted_content des Reasonings nicht entschlüsseln kann.",
       "migrateExisting": "Auch vorhandenen offiziellen Sitzungsverlauf migrieren",
       "confirm": "Verstanden, aktivieren"
     },
@@ -978,7 +978,7 @@
     "configDirectoryDescription": "Wenn Sie Claude Code oder Codex in Umgebungen wie WSL verwenden, können Sie das Konfigurationsverzeichnis manuell auf das in WSL festlegen, damit die Anbieterdaten mit der Hauptumgebung übereinstimmen.",
     "appConfigDir": "CC-Switch-Konfigurationsverzeichnis",
     "appConfigDirDescription": "Speicherort der CC-Switch-Konfiguration anpassen (auf einen Cloud-Sync-Ordner verweisen, um die Konfiguration zu synchronisieren)",
-    "browsePlaceholderApp": "z. B. C:\\Users\\Administrator\\.cc-switch",
+    "browsePlaceholderApp": "z. B. C:\\Users\\Administrator\\.cc-switch-preview",
     "browsePlaceholderClaude": "z. B. /home/<your-username>/.claude",
     "browsePlaceholderClaudeDesktop": "z. B. /home/<your-username>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "z. B. /home/<your-username>/.codex",
@@ -1006,7 +1006,7 @@
     "checking": "Wird geprüft …",
     "upToDate": "Auf dem neuesten Stand",
     "portableMode": "Portabler Modus: Updates müssen manuell heruntergeladen werden.",
-    "portableUpdateHint": "Portabler Modus: Die Schaltfläche oben lädt das neue ZIP herunter. Entpacken Sie es und ersetzen Sie Ihre vorhandene cc-switch.exe. Ihre Einstellungen und Daten liegen in .cc-switch in Ihrem Benutzerordner und sind nicht betroffen.",
+    "portableUpdateHint": "Portabler Modus: Die Schaltfläche oben lädt das neue ZIP herunter. Entpacken Sie es und ersetzen Sie Ihre vorhandene cc-switch.exe. Ihre Einstellungen und Daten liegen in .cc-switch-preview in Ihrem Benutzerordner und sind nicht betroffen.",
     "updateAvailable": "Neue Version verfügbar: {{version}}",
     "updateFailed": "Die Update-Installation ist fehlgeschlagen, es wurde versucht, die Download-Seite zu öffnen.",
     "checkUpdateFailed": "Die Suche nach Updates ist fehlgeschlagen, bitte versuchen Sie es später erneut.",

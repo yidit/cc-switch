@@ -419,7 +419,7 @@
     },
     "unifyCodexHistory": {
       "title": "Codex 세션 기록 통합",
-      "message": "켜면 공식 구독도 공유된 custom 공급자 ID를 사용하여 공식 세션과 타사 세션이 같은 그룹에 속하게 됩니다. 공식과 타사 사이를 전환하면 양쪽의 이전 세션 모두 전환한 공급자를 사용합니다.\n\n기존 공식 세션도 함께 옮길 수 있습니다. 이 옵션을 선택하면 이후 실행할 때마다 공식 그룹에 남아 있는 세션도 옮깁니다(옮기기 전에 ~/.cc-switch/backups에 자동 백업되며, 기능을 끌 때 복원할 수 있습니다). 옮기지 않은 세션은 이어서 대화할 때 계속 공식 구독을 사용합니다. 옮긴 후 Codex를 다시 시작하세요.\n\n주의: 다른 공급자에서 이전 세션을 이어갈 때 해당 백엔드가 encrypted_content 추론 내용을 복호화하지 못해 실패할 수 있습니다.",
+      "message": "켜면 공식 구독도 공유된 custom 공급자 ID를 사용하여 공식 세션과 타사 세션이 같은 그룹에 속하게 됩니다. 공식과 타사 사이를 전환하면 양쪽의 이전 세션 모두 전환한 공급자를 사용합니다.\n\n기존 공식 세션도 함께 옮길 수 있습니다. 이 옵션을 선택하면 이후 실행할 때마다 공식 그룹에 남아 있는 세션도 옮깁니다(옮기기 전에 ~/.cc-switch-preview/backups에 자동 백업되며, 기능을 끌 때 복원할 수 있습니다). 옮기지 않은 세션은 이어서 대화할 때 계속 공식 구독을 사용합니다. 옮긴 후 Codex를 다시 시작하세요.\n\n주의: 다른 공급자에서 이전 세션을 이어갈 때 해당 백엔드가 encrypted_content 추론 내용을 복호화하지 못해 실패할 수 있습니다.",
       "migrateExisting": "기존 공식 세션 기록도 마이그레이션",
       "confirm": "확인하고 활성화하기"
     },
@@ -978,7 +978,7 @@
     "configDirectoryDescription": "WSL과 같은 환경에서 Claude Code 또는 Codex를 사용하는 경우 설정 디렉터리를 WSL의 설정 디렉터리로 수동으로 지정하여 공급자 데이터를 기본 환경과 일관되게 유지할 수 있습니다.",
     "appConfigDir": "CC Switch 설정 디렉터리",
     "appConfigDirDescription": "CC Switch 설정 저장 위치 (클라우드 동기화 폴더를 선택하면 설정을 클라우드로 동기화할 수 있습니다)",
-    "browsePlaceholderApp": "예: C:\\Users\\Administrator\\.cc-switch",
+    "browsePlaceholderApp": "예: C:\\Users\\Administrator\\.cc-switch-preview",
     "browsePlaceholderClaude": "예: /home/<사용자 이름>/.claude",
     "browsePlaceholderClaudeDesktop": "예: /home/<사용자 이름>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "예: /home/<사용자 이름>/.codex",
@@ -1006,7 +1006,7 @@
     "checking": "확인 중...",
     "upToDate": "이미 최신 버전입니다.",
     "portableMode": "포터블 모드: 업데이트를 수동으로 다운로드해야 합니다.",
-    "portableUpdateHint": "포터블 모드에서는 위 버튼을 누르면 새 ZIP 파일을 다운로드합니다. 압축을 풀고 기존 cc-switch.exe를 교체하세요. 설정과 데이터는 사용자 폴더의 .cc-switch에 저장되며 영향을 받지 않습니다.",
+    "portableUpdateHint": "포터블 모드에서는 위 버튼을 누르면 새 ZIP 파일을 다운로드합니다. 압축을 풀고 기존 cc-switch.exe를 교체하세요. 설정과 데이터는 사용자 폴더의 .cc-switch-preview에 저장되며 영향을 받지 않습니다.",
     "updateAvailable": "새 버전 사용 가능: {{version}}",
     "updateFailed": "업데이트 설치에 실패했습니다. 다운로드 페이지를 열려고 했습니다.",
     "checkUpdateFailed": "업데이트를 확인하지 못했습니다. 나중에 다시 시도해 주세요.",

@@ -1,3 +1,8 @@
+// 应用配置目录名。
+// 测试版（feat/agent-route-stack）用带 `-preview` 后缀的目录，与正式版的
+// `.cc-switch` 隔离；后端 `config.rs` 里的 `APP_CONFIG_DIR_NAME` 必须与这里一致。
+export const APP_CONFIG_DIR_NAME = ".cc-switch-preview";
+
 // Provider 类型常量
 export const PROVIDER_TYPES = {
   GITHUB_COPILOT: "github_copilot",
