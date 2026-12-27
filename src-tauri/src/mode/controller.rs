@@ -1545,7 +1545,6 @@ fn pi_unrouted_message(reason: crate::live::project::pi::Unrouted) -> &'static s
     use crate::live::project::pi::Unrouted;
     match reason {
         Unrouted::NoKey => "没有 API Key（用的是 Pi 的登录）",
-        Unrouted::CustomHeaders => "使用了自定义请求头",
         Unrouted::ModelBaseUrl => "没有供应商级地址，只在模型上写了地址",
         Unrouted::UnsupportedApi => "协议不在代理支持的范围内",
         Unrouted::Invalid => "配置不完整",

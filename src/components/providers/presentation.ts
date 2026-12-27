@@ -144,8 +144,8 @@ export function piWireProtocol(provider: Provider): string {
 
 /**
  * Pi 只能直连的卡（同后端 `live::project::pi::unrouted_reason`）：没填 Key（用的是 Pi 的
- * 登录）、填了自定义请求头、只在模型上写了地址、协议代理转不了，或配置不完整。返回原因的
- * 文案 key。
+ * 登录）、只在模型上写了地址、协议代理转不了，或配置不完整。返回原因的文案 key。
+ * 自定义请求头不再是只能直连的原因：路由模式下由代理按实际转发那一家补到上游。
  */
 function piDirectOnlyReason(app: AppId, provider: Provider): string | null {
   if (app !== "pi" || isOfficialAccount(app, provider)) return null;
@@ -159,15 +159,6 @@ function piDirectOnlyReason(app: AppId, provider: Provider): string | null {
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(apiKey)) {
     return "providerCard.reason.piInvalid";
-  }
-  const headers = object.headers;
-  if (
-    headers &&
-    typeof headers === "object" &&
-    !Array.isArray(headers) &&
-    Object.keys(headers).length > 0
-  ) {
-    return "providerCard.reason.piCustomHeaders";
   }
   if (!PI_SUPPORTED_APIS.includes(piWireProtocol(provider))) {
     return "providerCard.reason.piUnsupportedApi";

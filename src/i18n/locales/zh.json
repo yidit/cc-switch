@@ -4248,7 +4248,6 @@
       "noStackProtocol": "和默认的那家协议不同，不能加入聚合：Antigravity 一个网关只能用一种协议。",
       "stackProtocolUnpublished": "和默认的那家协议不同，它的模型暂不发布；把默认换回同协议的供应商后恢复。",
       "piNoKey": "没有 API Key 的卡（用的是 Pi 的登录）只能直连。",
-      "piCustomHeaders": "填了自定义请求头的卡只能直连：路由不会把这些头带到上游。",
       "piModelBaseUrl": "没有供应商级地址、只在模型上写了地址的卡只能直连。",
       "piUnsupportedApi": "这个协议代理不支持，只能直连。",
       "piInvalid": "配置不完整，只能直连。"

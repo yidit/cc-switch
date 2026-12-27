@@ -4248,7 +4248,6 @@
       "noStackProtocol": "Nutzt ein anderes Protokoll als der Standardanbieter und kann daher nicht zur Aggregation hinzugefügt werden: Ein Antigravity-Gateway spricht nur ein Protokoll.",
       "stackProtocolUnpublished": "Nutzt ein anderes Protokoll als der Standardanbieter, daher werden seine Modelle vorerst nicht veröffentlicht. Sie kehren zurück, sobald der Standard wieder ein Anbieter mit demselben Protokoll ist.",
       "piNoKey": "Karten ohne API-Schlüssel (Pi-Anmeldung) können sich nur direkt verbinden.",
-      "piCustomHeaders": "Karten mit eigenen Anfrage-Headern können sich nur direkt verbinden: Routing überträgt die Header nicht.",
       "piModelBaseUrl": "Karten ohne Anbieter-Adresse (nur Modell-URLs) können sich nur direkt verbinden.",
       "piUnsupportedApi": "Dieses API-Protokoll wird vom Routing nicht unterstützt; die Karte kann sich nur direkt verbinden.",
       "piInvalid": "Die Konfiguration ist unvollständig, daher ist nur eine direkte Verbindung möglich."

@@ -62,6 +62,8 @@ use diagnostics::*;
 use endpoint::*;
 use futures::StreamExt;
 use headers::*;
+// Pi 适配器判断行里的自定义请求头是否受保护（见 `proxy::providers::pi::header_applies_to_upstream`）。
+pub(crate) use headers::is_protected_header_name;
 use http::Extensions;
 use opencode::*;
 pub use request_body::ForwardBody;
@@ -2601,6 +2603,13 @@ impl RequestForwarder {
             apply_agy_row_headers(
                 &mut ordered_headers,
                 crate::proxy::providers::agy::upstream_headers(provider),
+            );
+        }
+
+        if matches!(app_type, AppType::Pi) {
+            apply_pi_row_headers(
+                &mut ordered_headers,
+                crate::proxy::providers::pi::upstream_headers(provider),
             );
         }
 

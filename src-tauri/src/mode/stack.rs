@@ -485,7 +485,7 @@ pub fn agy_published(members: &[Member], route_protocol: Option<&str>) -> Vec<Va
 
 /// Pi 成员为什么不发布模型（给前端灰显用）。
 pub mod pi_unpublished {
-    /// 只能直连：没有 Key、自定义请求头、模型级地址、不支持的协议。
+    /// 只能直连：没有 Key、模型级地址、不支持的协议。
     pub const CANNOT_ROUTE: &str = "cannotRoute";
     /// 协议和默认那家不同：Pi 的请求体按客户端的协议发出，代理不转格式。
     pub const WIRE_PROTOCOL: &str = "wireProtocol";

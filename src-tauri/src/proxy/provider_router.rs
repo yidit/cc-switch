@@ -28,7 +28,7 @@ pub(crate) fn provider_supports_failover(app_type: &AppType, provider: &Provider
     match app_type {
         AppType::Codex => !crate::proxy::providers::is_codex_official_provider(provider),
         AppType::Agy => crate::services::provider::agy_direct::can_route(provider),
-        // Pi 只能直连的卡（OAuth、自定义请求头、模型级地址、不支持的协议）当不了路由。
+        // Pi 只能直连的卡（OAuth、模型级地址、不支持的协议）当不了路由。
         AppType::Pi => crate::live::project::pi::unrouted_reason(provider).is_none(),
         _ => true,
     }

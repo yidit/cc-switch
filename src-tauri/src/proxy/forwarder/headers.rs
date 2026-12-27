@@ -258,7 +258,7 @@ pub(super) fn apply_local_proxy_header_overrides(
     }
 }
 
-/// Antigravity 行里用户配的请求头（`gateway.customHeaders`）。直连时 agy 原样发出去，
+/// 行里用户配的请求头（`gateway.customHeaders`）。直连时 agy 原样发出去，
 /// 路由模式下由代理补上，同名的盖过已有的。传输类的头不让改；鉴权头里只放行
 /// `x-goog-api-key`：直连时用户填了它，CC Switch 就不再写自己的，这里保持同样的结果。
 pub(super) fn apply_agy_row_headers(headers: &mut http::HeaderMap, row: Vec<(String, String)>) {
@@ -283,9 +283,26 @@ pub(super) fn apply_agy_row_headers(headers: &mut http::HeaderMap, row: Vec<(Str
     }
 }
 
-pub(super) fn is_protected_local_proxy_override_header(name: &http::HeaderName) -> bool {
+/// Pi 行里用户配的请求头（`models.json` 节点的 `headers`）：转发层按实际转发那一家补到
+/// 上游请求上，同名的盖过已有的。受保护的头、值取不出来的头已经在
+/// `proxy::providers::pi::upstream_headers` 里过滤掉了。
+pub(super) fn apply_pi_row_headers(
+    headers: &mut http::HeaderMap,
+    row: Vec<(http::HeaderName, http::HeaderValue)>,
+) {
+    for (name, value) in row {
+        headers.insert(name, value);
+    }
+}
+
+pub(crate) fn is_protected_local_proxy_override_header(name: &http::HeaderName) -> bool {
+    is_protected_header_name(name.as_str())
+}
+
+/// 按头名判断是否受保护（不要求已经解析成 `HeaderName`），供其他适配器复用同一份名单。
+pub(crate) fn is_protected_header_name(name: &str) -> bool {
     matches!(
-        name.as_str(),
+        name,
         "host"
             | "content-length"
             | "transfer-encoding"

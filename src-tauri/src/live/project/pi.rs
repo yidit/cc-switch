@@ -41,8 +41,6 @@ pub fn proxy_token(provider_id: &str) -> String {
 pub enum Unrouted {
     /// 节点里没有 `apiKey`：Pi 用 `auth.json` 的 OAuth 登录，代理没有这份凭据。
     NoKey,
-    /// 节点里有自定义 `headers`：代理不复制它们，改了地址会丢掉上游要求的头。
-    CustomHeaders,
     /// 节点没有供应商级 `baseUrl`，只在模型上写了地址：没法用一个地址覆盖整家。
     ModelBaseUrl,
     /// 协议不是代理能转发的四种之一（Bedrock、Mistral 等由 Pi 自己的 SDK 实现）。
@@ -56,7 +54,6 @@ impl Unrouted {
     pub fn code(self) -> &'static str {
         match self {
             Self::NoKey => "noKey",
-            Self::CustomHeaders => "customHeaders",
             Self::ModelBaseUrl => "modelBaseUrl",
             Self::UnsupportedApi => "unsupportedApi",
             Self::Invalid => "invalid",
@@ -101,13 +98,6 @@ pub fn unrouted_reason_of(node: &Value) -> Option<Unrouted> {
     };
     if api_key.chars().any(char::is_control) {
         return Some(Unrouted::Invalid);
-    }
-    if object
-        .get("headers")
-        .and_then(Value::as_object)
-        .is_some_and(|headers| !headers.is_empty())
-    {
-        return Some(Unrouted::CustomHeaders);
     }
     if !SUPPORTED_APIS.contains(&row_api(node)) {
         return Some(Unrouted::UnsupportedApi);
@@ -400,18 +390,20 @@ mod tests {
     }
 
     #[test]
-    fn oauth_custom_header_and_model_level_urls_cannot_route() {
+    fn oauth_and_model_level_urls_cannot_route() {
         assert_eq!(
             unrouted_reason_of(&json!({"baseUrl": "https://a.test"})),
             Some(Unrouted::NoKey)
         );
+        // 自定义请求头由代理在转发时补上（见 `proxy::providers::pi::upstream_headers`），
+        // 不再是只能直连的原因。
         assert_eq!(
             unrouted_reason_of(&json!({
                 "baseUrl": "https://a.test",
                 "apiKey": "k",
                 "headers": {"x-team": "dev"}
             })),
-            Some(Unrouted::CustomHeaders)
+            None
         );
         assert_eq!(
             unrouted_reason_of(&json!({

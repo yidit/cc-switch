@@ -33,7 +33,7 @@ fn require_failover_provider(
                     .to_string()
             }
             AppType::Pi => {
-                "这张卡只能直连（用的是 Pi 的登录、填了自定义请求头、只在模型上写了地址，或协议不受代理支持），不能加入故障转移队列"
+                "这张卡只能直连（用的是 Pi 的登录、只在模型上写了地址，或协议不受代理支持），不能加入故障转移队列"
                     .to_string()
             }
             _ => "Codex Official 账号卡不支持自动故障转移".to_string(),

@@ -4180,7 +4180,6 @@
       "noStackProtocol": "Varsayılan sağlayıcıdan farklı bir protokol kullandığı için toplamaya eklenemez: Bir Antigravity ağ geçidi yalnızca tek bir protokol konuşur.",
       "stackProtocolUnpublished": "Varsayılan sağlayıcıdan farklı bir protokol kullandığı için modelleri şimdilik yayımlanmıyor. Varsayılan yeniden aynı protokolü kullanan bir sağlayıcı olduğunda geri gelirler.",
       "piNoKey": "API anahtarı olmayan kartlar (Pi oturumu kullanılır) yalnızca doğrudan bağlanabilir.",
-      "piCustomHeaders": "Özel istek başlıkları olan kartlar yalnızca doğrudan bağlanabilir: yönlendirme başlıkları aktarmaz.",
       "piModelBaseUrl": "Sağlayıcı düzeyinde adresi olmayan (yalnızca model URL'leri olan) kartlar yalnızca doğrudan bağlanabilir.",
       "piUnsupportedApi": "Bu API protokolü yönlendirme tarafından desteklenmiyor; kart yalnızca doğrudan bağlanabilir.",
       "piInvalid": "Yapılandırma eksik olduğu için kart yalnızca doğrudan bağlanabilir."

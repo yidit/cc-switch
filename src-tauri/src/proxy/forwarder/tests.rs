@@ -6155,6 +6155,132 @@ mod bookkeeping {
     }
 }
 
+/// Pi 行里配的自定义请求头：路由模式下由转发层按实际转发那一家补到上游请求上。
+mod pi_row_headers {
+    use super::*;
+    use tokio::sync::Mutex;
+
+    struct Upstream {
+        base_url: String,
+        seen: Arc<Mutex<Vec<HeaderMap>>>,
+    }
+
+    /// 什么都回 200 的假上游，记下每个请求的请求头。
+    async fn upstream() -> Upstream {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let app = {
+            let seen = seen.clone();
+            axum::Router::new().fallback(move |headers: HeaderMap| {
+                let seen = seen.clone();
+                async move {
+                    seen.lock().await.push(headers);
+                    (
+                        StatusCode::OK,
+                        [(http::header::CONTENT_TYPE, "application/json")],
+                        json!({ "id": "chatcmpl-1", "choices": [] }).to_string(),
+                    )
+                }
+            })
+        };
+        Upstream {
+            base_url: serve_upstream(app).await,
+            seen,
+        }
+    }
+
+    fn pi_provider(upstream: &Upstream, api: &str, headers: Value) -> Provider {
+        let mut provider = test_provider_with_type(None);
+        provider.id = "pi-relay".to_string();
+        provider.name = "Pi relay".to_string();
+        provider.settings_config = json!({
+            "name": "Pi relay",
+            "baseUrl": format!("{}/v1", upstream.base_url),
+            "apiKey": "sk-real",
+            "api": api,
+            "headers": headers,
+            "models": [{ "id": "model-a" }],
+        });
+        provider
+    }
+
+    fn forwarder() -> RequestForwarder {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        test_forwarder(Duration::from_secs(5), Duration::from_secs(5))
+    }
+
+    #[tokio::test]
+    async fn pi_routed_requests_carry_the_rows_headers() {
+        let upstream = upstream().await;
+        let provider = pi_provider(
+            &upstream,
+            "openai-completions",
+            json!({ "X-Team": "dev", "HTTP-Referer": "https://app.example" }),
+        );
+        let mut client_headers = HeaderMap::new();
+        client_headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        client_headers.insert(
+            http::header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer pi-overlay-token"),
+        );
+        forwarder()
+            .forward_with_retry(
+                &AppType::Pi,
+                http::Method::POST,
+                "/chat/completions",
+                wire_body(json!({ "model": "model-a", "messages": [] })),
+                client_headers,
+                Extensions::new(),
+                &[provider],
+            )
+            .await
+            .map_err(|error| error.error)
+            .expect("forward");
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 1);
+        let headers = &seen[0];
+        assert_eq!(headers["x-team"], "dev");
+        assert_eq!(headers["http-referer"], "https://app.example");
+        // 认证头仍是代理用真实 Key 生成的，不是 Pi 带来的令牌
+        assert_eq!(headers["authorization"], "Bearer sk-real");
+    }
+
+    #[tokio::test]
+    async fn pi_row_auth_header_overrides_the_generated_one_for_its_protocol() {
+        let upstream = upstream().await;
+        let provider = pi_provider(
+            &upstream,
+            "anthropic-messages",
+            json!({ "x-api-key": "header-managed-key", "x-team": "dev" }),
+        );
+        let mut client_headers = HeaderMap::new();
+        client_headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        forwarder()
+            .forward_with_retry(
+                &AppType::Pi,
+                http::Method::POST,
+                "/v1/messages",
+                wire_body(json!({ "model": "model-a", "messages": [] })),
+                client_headers,
+                Extensions::new(),
+                &[provider],
+            )
+            .await
+            .map_err(|error| error.error)
+            .expect("forward");
+        let seen = upstream.seen.lock().await;
+        let headers = &seen[0];
+        assert_eq!(headers["x-api-key"], "header-managed-key");
+        assert_eq!(headers["x-team"], "dev");
+        assert!(headers.get("authorization").is_none());
+    }
+}
+
 fn wire_body(body: Value) -> ForwardBody {
     let bytes = Bytes::from(serde_json::to_vec(&body).unwrap());
     ForwardBody::from_parsed(body, bytes)

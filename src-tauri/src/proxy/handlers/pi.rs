@@ -156,6 +156,11 @@ pub async fn handle_pi(
     let base_path = pi_base_path(token);
     let mut endpoint = strip_base_path(rest, &base_path);
 
+    // Pi 会把路由那一家节点的自定义 `headers` 原样发给本地代理。转发时按实际转发那一家
+    // 补上它自己的头（见 `proxy::providers::pi::upstream_headers`），这里先把 Pi 带来的
+    // 这一份摘掉：否则故障转移 / 聚合换到别家时，路由那家的头会跟着发到别家的上游。
+    let headers = strip_pi_row_headers(&state, token, headers);
+
     // Stack 模型：OpenAI / Anthropic 协议改请求体的 `model`，Gemini 改路径里的模型段。
     let stack = match resolve_pi_stack_target(&state, wire, &mut endpoint, &mut body) {
         Ok(stack) => stack,
@@ -217,6 +222,9 @@ pub async fn handle_pi(
 /// 按 token 查而不是按当前代理路由查：故障转移换家后 `proxy_route` 已经不是写入时那一家，
 /// 而 `models.json` 里写的仍是它的地址，路径要按它算。读不到状态、或 token 不在快照里时为空。
 fn pi_base_path(token: &str) -> String {
+    let Some(provider_id) = pi_token_provider_id(token) else {
+        return String::new();
+    };
     let store = crate::live::engine::DeviceStore::for_device();
     let overlay = crate::mode::state::written(&store, AppType::Pi.as_str())
         .ok()
@@ -227,11 +235,47 @@ fn pi_base_path(token: &str) -> String {
     };
     overlay
         .providers
-        .values()
-        .find(|entry| entry.token == token)
+        .get(&provider_id)
         .and_then(|entry| entry.previous_base_url.as_deref())
         .map(crate::live::project::pi::url_path)
         .unwrap_or_default()
+}
+
+/// 写入快照里这个 token 对应的供应商 key（`models.json` 里路由那一条的节点标识）。
+fn pi_token_provider_id(token: &str) -> Option<String> {
+    let store = crate::live::engine::DeviceStore::for_device();
+    let overlay = crate::mode::state::written(&store, AppType::Pi.as_str())
+        .ok()
+        .flatten()
+        .and_then(|written| written.pi)?;
+    overlay
+        .providers
+        .iter()
+        .find(|(_, entry)| entry.token == token)
+        .map(|(provider_id, _)| provider_id.clone())
+}
+
+/// 把 Pi 从路由那家节点带进请求的自定义 `headers` 摘掉，返回剩下的头。
+///
+/// 路由那家节点在 `models.json` 里仍保留原来的 `headers`，Pi 发请求时会带上它们；代理在
+/// 转发时按实际转发那一家重新补（见 `proxy::providers::pi::upstream_headers`），所以这里
+/// 要先摘掉，避免换家后把别家的头带过去。摘不到对应供应商（快照缺失、读库失败）时原样返回，
+/// 转发层仍会补上目标那家的头。
+fn strip_pi_row_headers(
+    state: &ProxyState,
+    token: &str,
+    mut headers: axum::http::HeaderMap,
+) -> axum::http::HeaderMap {
+    let Some(provider_id) = pi_token_provider_id(token) else {
+        return headers;
+    };
+    let Ok(Some(provider)) = state.db.get_provider_by_id(&provider_id, &AppType::Pi) else {
+        return headers;
+    };
+    for name in crate::proxy::providers::pi::row_header_names(&provider) {
+        headers.remove(&name);
+    }
+    headers
 }
 
 /// Pi 的 Stack 模型：`ccs-pi-<key>--<模型>`。OpenAI / Anthropic 改请求体的 `model`，Gemini

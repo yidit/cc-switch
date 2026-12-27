@@ -4248,7 +4248,6 @@
       "noStackProtocol": "Uses a different protocol than the default provider, so it can't join the aggregation: an Antigravity gateway speaks only one protocol.",
       "stackProtocolUnpublished": "Uses a different protocol than the default provider, so its models aren't published for now. They come back once the default is a provider with the same protocol.",
       "piNoKey": "Cards without an API key (Pi sign-in) can only connect directly.",
-      "piCustomHeaders": "Cards with custom request headers can only connect directly: routing doesn't copy the headers upstream.",
       "piModelBaseUrl": "Cards without a provider-level address (only model-level URLs) can only connect directly.",
       "piUnsupportedApi": "This API protocol isn't supported by routing; the card can only connect directly.",
       "piInvalid": "The configuration is incomplete, so the card can only connect directly."

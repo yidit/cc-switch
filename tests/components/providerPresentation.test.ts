@@ -1605,10 +1605,11 @@ describe("Pi switch cards", () => {
     });
     for (const [id, reason] of [
       ["pi-oauth", "providerCard.reason.piNoKey"],
-      ["pi-headers", "providerCard.reason.piCustomHeaders"],
     ] as const) {
       expect(button(sections, id, "blocked").disabledReason).toBe(reason);
     }
+    // 填了自定义请求头的卡也能路由：代理转发时按实际转发那一家补上它的头
+    expect(button(sections, "pi-headers", "routeHere")).toBeDefined();
     // anthropic-messages 在代理支持的四种协议里：照常可以路由到这里
     expect(button(sections, "pi-messages", "routeHere")).toBeDefined();
   });

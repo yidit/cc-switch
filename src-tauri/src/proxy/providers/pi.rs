@@ -12,6 +12,11 @@
 //! `apiKey` 里可能是 `$ENV` 引用：转发前按 Pi 的规则展开（见
 //! [`crate::pi_config::resolve_usage_api_key`]）；`!command` 和未设置的变量都没有可用的 Key，
 //! 直接报配置错误，不发请求。
+//!
+//! 节点里的自定义 `headers` 由转发层按实际转发那一家补到上游请求上（[`upstream_headers`]），
+//! 规则同直连：`$ENV` 展开，`!command` 不执行；传输类头和其他协议的认证头不发送。
+
+use serde_json::Value;
 
 use crate::live::project::pi::provider_api;
 use crate::provider::Provider;
@@ -48,6 +53,82 @@ impl PiAdapter {
 impl Default for PiAdapter {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// 行里用户配的请求头（`models.json` 节点的 `headers`）。直连时 Pi 自己发出去，路由模式下
+/// 由转发层按实际转发那一家补上，同名的盖过适配器发的（比如用户自己填的 `authorization`，
+/// 直连时也是用户的为准）。
+///
+/// 值按 Pi 的规则展开 `$ENV` 引用；`!command`、未设置的变量或空值取不出可用的值，跳过。
+/// 传输类头和其他协议的认证头不发（见 [`header_applies_to_upstream`]）。
+pub fn upstream_headers(provider: &Provider) -> Vec<(http::HeaderName, http::HeaderValue)> {
+    let api = provider_api(provider);
+    let Some(headers) = provider
+        .settings_config
+        .get("headers")
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    headers
+        .iter()
+        .filter_map(|(raw_name, raw_value)| {
+            let name = row_header_name(raw_name)?;
+            if !header_applies_to_upstream(&name, api) {
+                log::debug!("[Pi] Ignoring protected custom header: {}", name.as_str());
+                return None;
+            }
+            let raw_value = raw_value.as_str()?;
+            let resolved = crate::pi_config::resolve_usage_api_key(raw_value);
+            let resolved = resolved.trim();
+            if resolved.is_empty() {
+                return None;
+            }
+            let Ok(value) = http::HeaderValue::from_str(resolved) else {
+                log::warn!(
+                    "[Pi] Ignoring invalid custom header value for {}",
+                    name.as_str()
+                );
+                return None;
+            };
+            Some((name, value))
+        })
+        .collect()
+}
+
+/// 行里配的请求头名（小写）：摘掉 Pi 随代理请求带来的这些头时用。
+pub fn row_header_names(provider: &Provider) -> Vec<http::HeaderName> {
+    provider
+        .settings_config
+        .get("headers")
+        .and_then(Value::as_object)
+        .map(|headers| headers.keys().filter_map(row_header_name).collect())
+        .unwrap_or_default()
+}
+
+fn row_header_name(raw_name: &str) -> Option<http::HeaderName> {
+    let name = raw_name.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    http::HeaderName::from_bytes(name.as_bytes()).ok()
+}
+
+/// 行里的这个自定义请求头能不能发到上游：传输类头和其他协议的认证头不行；认证头里只放行
+/// 这家协议自己用的那个（直连时用户填了它，Pi 也是用户的为准）。
+pub fn header_applies_to_upstream(name: &http::HeaderName, api: &str) -> bool {
+    if !crate::proxy::forwarder::is_protected_header_name(name.as_str()) {
+        return true;
+    }
+    name.as_str() == auth_header_name(api)
+}
+
+fn auth_header_name(api: &str) -> &'static str {
+    match api {
+        "anthropic-messages" => "x-api-key",
+        "google-generative-ai" => "x-goog-api-key",
+        _ => "authorization",
     }
 }
 
@@ -214,5 +295,91 @@ mod tests {
             "api": "openai-completions"
         }));
         assert!(adapter.extract_auth(&command).is_none());
+    }
+
+    #[test]
+    fn row_headers_follow_the_same_rules_as_pi() {
+        std::env::set_var("CC_SWITCH_PI_TEST_TEAM", "dev");
+        let row = provider(json!({
+            "baseUrl": "https://relay.test",
+            "apiKey": "sk",
+            "api": "openai-completions",
+            "headers": {
+                "X-Team": "$CC_SWITCH_PI_TEST_TEAM",
+                "HTTP-Referer": "https://app.example",
+                "x-empty": "   ",
+                "x-command": "!secret-tool",
+                "x-missing": "$CC_SWITCH_PI_TEST_MISSING",
+                "Content-Type": "text/plain",
+                "x-api-key": "other-protocol",
+                "Authorization": "Bearer override"
+            }
+        }));
+        let headers: Vec<(String, String)> = upstream_headers(&row)
+            .into_iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_string(),
+                    value.to_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        // `$ENV` 展开、普通头保留；空值 / 命令 / 未设置的变量跳过；传输类头和其他协议的
+        // 认证头不发；协议自己的认证头（openai 系是 authorization）放行。
+        assert_eq!(
+            headers,
+            vec![
+                ("x-team".to_string(), "dev".to_string()),
+                (
+                    "http-referer".to_string(),
+                    "https://app.example".to_string()
+                ),
+                ("authorization".to_string(), "Bearer override".to_string()),
+            ]
+        );
+        std::env::remove_var("CC_SWITCH_PI_TEST_TEAM");
+    }
+
+    #[test]
+    fn auth_header_is_only_kept_for_its_own_protocol() {
+        let name = |raw: &str| http::HeaderName::from_bytes(raw.as_bytes()).unwrap();
+        assert!(header_applies_to_upstream(
+            &name("authorization"),
+            "openai-responses"
+        ));
+        assert!(!header_applies_to_upstream(
+            &name("x-api-key"),
+            "openai-completions"
+        ));
+        assert!(header_applies_to_upstream(
+            &name("x-api-key"),
+            "anthropic-messages"
+        ));
+        assert!(!header_applies_to_upstream(
+            &name("authorization"),
+            "anthropic-messages"
+        ));
+        assert!(header_applies_to_upstream(
+            &name("x-goog-api-key"),
+            "google-generative-ai"
+        ));
+        assert!(header_applies_to_upstream(
+            &name("x-team"),
+            "openai-completions"
+        ));
+    }
+
+    #[test]
+    fn row_header_names_lists_configured_header_names() {
+        let row = provider(json!({
+            "baseUrl": "https://relay.test",
+            "apiKey": "sk",
+            "headers": { "X-Team": "dev", "Authorization": "Bearer override" }
+        }));
+        let names: Vec<String> = row_header_names(&row)
+            .into_iter()
+            .map(|name| name.as_str().to_string())
+            .collect();
+        assert_eq!(names, vec!["authorization", "x-team"]);
     }
 }

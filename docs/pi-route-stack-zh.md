@@ -14,6 +14,12 @@
   代理从路径里取回 token 和相对端点，再按路由那家换成真实地址和 Key 转发。
 - **令牌**：`sha256("pi-overlay:<providerId>")` 的前 12 字节（24 个 hex 字符），同一台机器、同一供应商不变，
   契约摘要因此不随重启变化。
+- **自定义请求头**：节点里的 `headers` 照常生效。Pi 发请求时会把路由那家节点的 `headers` 带进本地代理，
+  代理先摘掉这一份，转发时按**实际转发那一家**重新补上（故障转移、聚合换到别家时用目标那家的头）。
+  规则同直连：值里的 `$ENV` 按 Pi 的规则展开，`!command` 不执行；传输类头（`host`、`content-length`、
+  `content-type`、`accept-encoding` 等）和其他协议的认证头不发送，认证头里只放行这家协议自己用的那个
+  （`openai-*` 的 `authorization`、`anthropic-messages` 的 `x-api-key`、`google-generative-ai` 的
+  `x-goog-api-key`）。
 - **聚合模型**：其余成员的模型以 `ccs-pi-<key>--<模型>` 追加到默认那家的 `models[]` 末尾，选择器里显示
   `<模型显示名>（<供应商名>）`。退出 / 切走时按值删除。
 - **同协议**：只有和默认那家 `api` 相同的供应商能聚合，也才能进故障转移队列；代理不做格式转换。
@@ -29,7 +35,6 @@
 | 原因 | 判定 | 卡片文案 key |
 | --- | --- | --- |
 | `noKey` | 节点没有 `apiKey`（用的是 Pi 的 `/login`） | `providerCard.reason.piNoKey` |
-| `customHeaders` | 节点有非空的 `headers` | `providerCard.reason.piCustomHeaders` |
 | `modelBaseUrl` | 节点没有供应商级 `baseUrl`，只在模型上写了地址 | `providerCard.reason.piModelBaseUrl` |
 | `unsupportedApi` | `api` 不在代理支持的四种协议里（Bedrock、Mistral 等） | `providerCard.reason.piUnsupportedApi` |
 | `invalid` | 节点或字段不是字符串 / 不是合法地址 | `providerCard.reason.piInvalid` |
@@ -48,9 +53,10 @@
   `set_stack_member_locked` 的协议校验。
 - `mode/stack.rs`：`ccs-pi-<key>--<模型>` 编解码、`pi_models` / `pi_published` / `pi_appended_models` /
   `pi_unpublished_reason`。
-- `proxy/providers/pi.rs`：`PiAdapter`（四种协议的上游地址、认证头和 URL）。
-- `proxy/handlers/pi.rs`：`/pi/p/<token>/<rest>` 入口，聚合模型改请求体的 `model`（Gemini 改路径里的模型段），
-  未命中按协议返回错误信封。
+- `proxy/providers/pi.rs`：`PiAdapter`（四种协议的上游地址、认证头和 URL）；`upstream_headers` 读节点里的
+  `headers` 并按规则过滤。
+- `proxy/handlers/pi.rs`：`/pi/p/<token>/<rest>` 入口，摘掉 Pi 带进来的路由那家自定义请求头，聚合模型改请求体的
+  `model`（Gemini 改路径里的模型段），未命中按协议返回错误信封。
 - `proxy/server.rs`：`/pi/p/*path` 路由；`services/proxy.rs` 的接管状态含 `pi`。
 
 ## 前端实现
