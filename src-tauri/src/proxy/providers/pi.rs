@@ -103,7 +103,13 @@ pub fn row_header_names(provider: &Provider) -> Vec<http::HeaderName> {
         .settings_config
         .get("headers")
         .and_then(Value::as_object)
-        .map(|headers| headers.keys().filter_map(row_header_name).collect())
+        // `keys()` 迭代出的是 `&String`，这里包一层转成 `&str` 再交给 `row_header_name`。
+        .map(|headers| {
+            headers
+                .keys()
+                .filter_map(|name| row_header_name(name))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -376,10 +382,12 @@ mod tests {
             "apiKey": "sk",
             "headers": { "X-Team": "dev", "Authorization": "Bearer override" }
         }));
-        let names: Vec<String> = row_header_names(&row)
+        let mut names: Vec<String> = row_header_names(&row)
             .into_iter()
             .map(|name| name.as_str().to_string())
             .collect();
+        // `serde_json` 开了 `preserve_order`，名字顺序跟着配置走，这里排序后只比较集合。
+        names.sort();
         assert_eq!(names, vec!["authorization", "x-team"]);
     }
 }
