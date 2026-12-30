@@ -21,7 +21,7 @@ fn switch_installs_and_removes_the_desktop_usage_hook() {
     reset_test_fs();
     let home = ensure_test_home();
     let hooks = home.join(".cursor/hooks.json");
-    let scripts = home.join(".cc-switch/hooks");
+    let scripts = home.join(cc_switch_lib::APP_CONFIG_DIR_NAME).join("hooks");
     let script_count = || fs::read_dir(&scripts).map_or(0, |dir| dir.count());
 
     // 没有桌面端：默认开着，但不碰 ~/.cursor

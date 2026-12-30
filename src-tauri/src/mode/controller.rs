@@ -1437,11 +1437,12 @@ pub async fn set_route(
     provider_id: &str,
 ) -> Result<RouteSwitchResult, String> {
     require_proxy_app(app)?;
+    // 先拿切换锁再读供应商：等锁期间被编辑的那家要用新值。
+    let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let target =
         provider(state, app, provider_id)?.ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
     reject_unsupported_official(app, &target)?;
     reject_unroutable_route(app, &target)?;
-    let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let mode = current::mode_state(app);
     if mode.is_proxy() {
         return switch_route_locked(state, app, &target).await;
