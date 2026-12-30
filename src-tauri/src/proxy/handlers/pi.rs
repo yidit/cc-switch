@@ -320,7 +320,7 @@ fn resolve_pi_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(&AppType::Pi, &model);
             log::warn!("[Pi] {message}");
             let body = match wire {
                 PiWire::Gemini => {
