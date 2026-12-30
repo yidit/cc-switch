@@ -414,14 +414,14 @@ describe("quota row table layout", () => {
     expect(rows).toHaveLength(2);
     // 第一列是弹性留白，合并行只撑这一列，档名和数值两列保持紧凑
     expect(rows[0].parentElement).toHaveClass(
-      "grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto]",
+      "grid-cols-[minmax(0,1fr)_auto_auto_auto_1fr_auto]",
     );
     expect(rows[0].children[0]).toHaveAttribute("aria-hidden");
     expect(rows[0].children[1]).toHaveTextContent("5 小时剩余");
     expect(rows[0].children[2]).toHaveTextContent("97%");
     expect(rows[0].children[2]).toHaveClass("justify-self-end");
-    // 合并行跨前三列并右对齐到数值列右边缘，后缀列留空占位
-    expect(rows[1].children[0]).toHaveClass("col-span-3", "text-end");
+    // 合并行跨前四列（含空着的徽标列）并右对齐到数值列右边缘，后缀列留空占位
+    expect(rows[1].children[0]).toHaveClass("col-span-4", "text-end");
     expect(rows[1].children[1]).toHaveAttribute("aria-hidden");
     expect(rows[1]).toHaveTextContent("每周 88% · 每月 72%");
   });

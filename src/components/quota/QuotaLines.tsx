@@ -29,6 +29,7 @@ import { QuotaPaceSlot } from "./QuotaPaceBadge";
 import {
   formatQuotaPaceHint,
   quotaLinePace,
+  type QuotaPace,
   type QuotaPaceStatus,
 } from "./quotaPace";
 import { useShowQuotaPace } from "./useQuotaPaceDisplay";
@@ -79,23 +80,28 @@ export function TonedText({
 /**
  * 额度列的几行排成一张表（留白 | 档名 | 数值 | 后缀 | 徽标 | 倒计时）：整块靠右，档名左对齐、数值右对齐，
  * 「81%」和「100%」个位对齐；每行用 `contents` 把格子直接交给这张表，空格子也要渲染，列才不错位。
- * 第一列是弹性留白：单档行留空，不拆分的行（合并行、用完、余额等）从这一列开始跨三列。它比单档文字宽时
- * 只撑这一列，不会把档名和数值之间撑出空白，也不会挤到后缀列，右边缘仍和数值对齐。
+ * 第一列是弹性留白：单档行留空，不拆分的行（合并行、用完、余额等）从这一列开始跨三列；徽标列写成 1fr，
+ * 没有徽标的合并行连徽标列一起占，比上一行宽出来的部分只加在徽标列，不撑开档名和数值。
  */
 const ROWS_GRID =
-  "relative grid max-w-full grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto] items-center text-start";
+  "relative grid max-w-full grid-cols-[minmax(0,1fr)_auto_auto_auto_1fr_auto] items-center text-start";
 
 /**
- * 一行的文字格：单档的百分比行以上色的数值（emphasis）为界拆成「留白 | 档名 | 数值 | 后缀」（后缀如英文的 left）；
+ * 一行的文字格和徽标格：单档的百分比行以上色的数值（emphasis）为界拆成「留白 | 档名 | 数值 | 后缀」（后缀如英文的 left）；
  * 合并行（「每周 75% · Fable 5%」）、没有数值的行（「已用完」）和余额、积分等其他行不拆，占住「留白 + 档名 + 数值」
- * 三列并右对齐到数值列的右边缘，后缀列留空。窄了先截档名，数值留着。
+ * 三列并右对齐到数值列的右边缘，后缀列留空；没有徽标时连徽标列一起占。窄了先截档名，数值留着。
  */
-function RowTextCells({
+function RowCells({
   row,
+  pace,
+  paceStatuses,
   mergedText,
   className,
 }: {
   row: QuotaLine[];
+  pace: QuotaPace | null;
+  /** 这一列各行徽标的状态（见 QuotaPaceSlot） */
+  paceStatuses: readonly QuotaPaceStatus[];
   /** 合并行里每段写的字 */
   mergedText: (line: QuotaLine) => string;
   className?: string;
@@ -103,13 +109,28 @@ function RowTextCells({
   const line = row[0];
   // 只拆按档的百分比行；余额、积分到期这类上色的是金额 / 日期，拆开和百分比对不齐
   const at =
-    row.length === 1 && line.tierName && line.emphasis?.endsWith("%")
+    row.length === 1 && line.tierName && line.emphasis?.includes("%")
       ? line.text.lastIndexOf(line.emphasis)
       : -1;
+  const paceCell = (
+    <span className="flex">
+      <QuotaPaceSlot
+        pace={pace}
+        columnStatuses={paceStatuses}
+        className="ms-1"
+      />
+    </span>
+  );
   if (at < 0) {
     return (
       <>
-        <span className={cn("col-span-3 min-w-0 truncate text-end", className)}>
+        <span
+          className={cn(
+            pace ? "col-span-3" : "col-span-4",
+            "min-w-0 truncate text-end",
+            className,
+          )}
+        >
           {row.length === 1 ? (
             <TonedText text={line.text} line={line} />
           ) : (
@@ -123,6 +144,7 @@ function RowTextCells({
         </span>
         {/* 后缀列留空占位，后面的徽标、倒计时才不会挤进这一列 */}
         <span aria-hidden />
+        {pace && paceCell}
       </>
     );
   }
@@ -141,6 +163,7 @@ function RowTextCells({
         <TonedText text={line.emphasis!} line={line} />
       </span>
       <span className={cn(suffix.trim() && "ps-1", className)}>{suffix}</span>
+      {paceCell}
     </>
   );
 }
@@ -423,18 +446,13 @@ export function QuotaLines({
         data-quota-row
         className="contents"
       >
-        <RowTextCells
+        <RowCells
           row={row}
+          pace={singlePace}
+          paceStatuses={paceStatuses}
           mergedText={(line) => line.short ?? line.text}
           className="text-fg-2"
         />
-        <span className="flex">
-          <QuotaPaceSlot
-            pace={singlePace}
-            columnStatuses={paceStatuses}
-            className="ms-1"
-          />
-        </span>
         <span className="flex">{resetSlot(row)}</span>
       </span>
     );
@@ -631,7 +649,7 @@ function DropdownQuotaColumn({
           liveNow={liveNow}
           align="end"
           // 和 ROWS_GRID 同一张表，多一列放 ⌄（第一列同样是弹性留白）
-          className="grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)_auto_auto_auto_auto_auto_auto] items-center text-fg-2"
+          className="grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)_auto_auto_auto_1fr_auto_auto] items-center text-fg-2"
         >
           {rows.map((row, rowIndex) => {
             const singlePace =
@@ -644,17 +662,12 @@ function DropdownQuotaColumn({
                 data-quota-row
                 className="contents"
               >
-                <RowTextCells
+                <RowCells
                   row={row}
+                  pace={singlePace}
+                  paceStatuses={paceStatuses}
                   mergedText={(line) => line.short || line.text}
                 />
-                <span className="flex">
-                  <QuotaPaceSlot
-                    pace={singlePace}
-                    columnStatuses={paceStatuses}
-                    className="ms-1"
-                  />
-                </span>
                 <span className="flex">{resetSlot(row)}</span>
                 <span className="ms-0.5 flex w-3 shrink-0">
                   {rowIndex === 0 && <QuotaBreakdownChevron />}
