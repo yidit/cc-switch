@@ -67,6 +67,8 @@ interface ModeDialogProps {
   app: AppId;
   state: ModeDialogState | null;
   active: AppMode;
+  /** 路由功能开着；关着时「需要路由」框的主按钮会先打开它 */
+  routingOn: boolean;
   providers: Provider[];
   /** 直连那家：回到直连后默认落到它 */
   directId: string | null;
@@ -587,6 +589,7 @@ function ExitBody({
 
 function NeedsRouteBody({
   app,
+  routingOn,
   state,
   providers,
   onClose,
@@ -629,6 +632,11 @@ function NeedsRouteBody({
             reason: state.reason,
             app: APP_DISPLAY_NAME[app],
           })}
+          {!routingOn && (
+            <span className="mt-1 block">
+              {t("mode.dialog.needsRouteFeatureOff")}
+            </span>
+          )}
         </DialogDescription>
       </div>
       {error && (
@@ -671,7 +679,11 @@ function NeedsRouteBody({
           onClick={() => void route()}
         >
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {t("mode.dialog.routeAndUse")}
+          {t(
+            routingOn
+              ? "mode.dialog.routeAndUse"
+              : "mode.dialog.turnOnRouteAndUse",
+          )}
         </Button>
       </div>
     </div>

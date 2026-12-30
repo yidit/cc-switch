@@ -16,6 +16,7 @@ const renderExit = (
     app: "claude",
     state: { kind: "exit" },
     active: "route",
+    routingOn: true,
     providers: [provider("kimi", "Kimi"), provider("deepseek", "DeepSeek")],
     directId: "kimi",
     eligibleIds: ["kimi", "deepseek"],
@@ -124,6 +125,7 @@ describe("ModeDialog — Pi", () => {
       app: "pi",
       state: { kind: "enter", target: "route" },
       active: "direct",
+      routingOn: true,
       providers: [
         piProvider("relay", "openai-completions"),
         piProvider("messages", "anthropic-messages"),
