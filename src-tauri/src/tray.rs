@@ -734,7 +734,6 @@ impl TrayTexts {
                 lightweight_mode: "Modo leve",
                 quit: "Sair do CC Switch",
                 quit_stops_routing: "Sair do CC Switch (interrompe o serviço de roteamento)",
-                install_update: "Reiniciar para atualizar para v{version}",
                 projects_label: "Projetos",
                 no_project_label: "Nenhum projeto",
                 header_direct: "Direto",
