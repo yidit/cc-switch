@@ -2998,6 +2998,7 @@
     "retry": "Tentar atualizar novamente",
     "openReleases": "Abrir página de lançamentos",
     "openConfigDir": "Abrir pasta de configuração",
+    "manualUpgradeHint": "Baixe e instale a nova versão na página de lançamentos e reabra o aplicativo.",
     "quit": "Sair"
   },
   "errors": {
