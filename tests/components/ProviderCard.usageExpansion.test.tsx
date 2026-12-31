@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { TemplateType } from "@/config/constants";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -51,7 +51,7 @@ function renderCard({
   const queryClient = createTestQueryClient();
   // A disabled React Query observer still receives existing cache entries.
   queryClient.setQueryData(
-    usageKeys.script(provider.id, "claude"),
+    providerUsageKeys.script(provider.id, "claude"),
     usageData
       ? { success: true, data: usageData }
       : {
@@ -88,7 +88,7 @@ describe("ProviderCard cached usage expansion", () => {
     expect(screen.getByText("copilot-account-quota")).toBeInTheDocument();
     expect(screen.queryByText("expanded-plan-details")).not.toBeInTheDocument();
     const scriptQuery = queryClient.getQueryCache().find({
-      queryKey: usageKeys.script("cached-usage-provider", "claude"),
+      queryKey: providerUsageKeys.script("cached-usage-provider", "claude"),
     });
     expect(scriptQuery?.isDisabled()).toBe(true);
   });

@@ -236,6 +236,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
         breakdown={
           tierBreakdown(t, tiers, display, {
             queriedAt: lastQueriedAt,
+            knownOnly: false,
           }) ?? undefined
         }
       />
