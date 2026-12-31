@@ -484,9 +484,10 @@ describe("quota row table layout", () => {
     expect(rows[0].children[1]).toHaveTextContent("5 小时剩余");
     expect(rows[0].children[2]).toHaveTextContent("97%");
     expect(rows[0].children[2]).toHaveClass("justify-self-end");
-    // 合并行跨前四列（含空着的徽标列）并右对齐到数值列右边缘，后缀列留空占位
-    expect(rows[1].children[0]).toHaveClass("col-span-4", "text-end");
-    expect(rows[1].children[1]).toHaveAttribute("aria-hidden");
+    // 合并行没有徽标，连后缀、徽标列一起占满五列（不再只占前四列，避免被 1fr 徽标列截断）
+    expect(rows[1].children[0]).toHaveClass("col-span-5", "text-end");
     expect(rows[1]).toHaveTextContent("每周 88% · 每月 72%");
+    // 合并行只有文字格 + 倒计时格两格，没有多余占位 span
+    expect(rows[1].children).toHaveLength(2);
   });
 });

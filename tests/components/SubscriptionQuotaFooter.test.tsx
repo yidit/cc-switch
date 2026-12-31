@@ -862,11 +862,11 @@ describe("ChatGPT Credits balance", () => {
     renderQuota(usedUp, true, credits);
     expect(screen.getByText("$2500")).toBeInTheDocument();
     expect(screen.getByText(sentence("每周 75%"))).toBeInTheDocument();
-    // 合并行不拆、连空着的徽标列一起占；多出来的宽度只加在 1fr 列，不把第一行撑开
+    // 合并行不拆、连后缀和徽标列一起占满五列；多出来的宽度只加在弹性列，不把第一行撑开
     const rows = screen
       .getByRole("button", { name: /\$2500/ })
       .querySelectorAll("[data-quota-row]");
-    expect(rows[1].children[0]).toHaveClass("col-span-4");
+    expect(rows[1].children[0]).toHaveClass("col-span-5");
     expect(rows[0].parentElement?.className).toContain(
       "grid-cols-[minmax(0,1fr)_auto_auto_auto_1fr_auto]",
     );
